@@ -1,7 +1,7 @@
 use crate::error::VirgoError;
 use crate::models::{
     AiGmResponse, AppConfig, CharacterState, EquipmentSlot, FlagValue, InventoryEntry,
-    LlmProvider, SafetyThreshold, SceneDef, StatBlock, StoryModule, TurnLogEntry,
+    LlmProvider, SafetyThreshold, SceneDef, StatBlock, StoryArcPhase, StoryModule, TurnLogEntry,
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -148,6 +148,8 @@ impl AiGmClient {
         equipment: &BTreeMap<EquipmentSlot, String>,
         inventory: &[InventoryEntry],
         flags: &BTreeMap<String, FlagValue>,
+        turn_number: u32,
+        arc_phase: StoryArcPhase,
     ) -> String {
         let valid_flags: Vec<&str> = module.flags.keys().map(String::as_str).collect();
         let valid_scenes: Vec<&str> = scene
@@ -167,30 +169,41 @@ impl AiGmClient {
             .iter()
             .map(|(k, v)| format!("{k}={v:?}"))
             .collect();
-
         let npcs_summary: Vec<String> = module
             .npcs
             .values()
             .map(|n| format!("{} ({}, {}): {}", n.name, n.role, n.initial_disposition, n.voice))
             .collect();
 
+        let arc_guidance = match arc_phase {
+            StoryArcPhase::Setup => "ARC PHASE: SETUP — Introduce atmosphere, stakes, NPC motives, and early clues naturally.",
+            StoryArcPhase::RisingAction => "ARC PHASE: RISING ACTION — Deepen conflicts, reveal secrets, escalate tension, and introduce tactical or moral dilemmas.",
+            StoryArcPhase::Climax => "ARC PHASE: CLIMAX — Converge threads toward the central confrontation or major turning point. Build toward a satisfying resolution without rushing.",
+            StoryArcPhase::Finale => "ARC PHASE: FINALE (Soft Ending Available) — The chronicle has reached its natural crescendo. Offer at least one meaningful ending/resolution choice (`is_ending: true`, kind: \"ending\"), while still letting the player keep exploring if they choose non-ending actions.",
+        };
+
         format!(
             "You are the live AI Game Master for the RPG campaign '{}' ({}).\n\
              World Lore & Tone:\n{}\n\n\
              Key NPCs & Voices:\n{}\n\n\
              Current Scene Spine: {} ({})\nGM Notes (Blueprint): {}\nScene Reference: {}\n\n\
+             Story Progress: Turn {} / ~{} soft target\n{}\n\n\
              Player Character: {} ({}) | HP {}/{} | AC {} | Gold {}g\n\
              Stats: STR {} DEX {} CON {} INT {} WIS {} CHA {}\n\
              Equipped: [{}]\nInventory: [{}]\nActive Flags: [{}]\n\n\
              Allowed flag IDs: [{}]\nNext blueprint scenes: [{}]\n\n\
              ELASTIC SPINE STORYTELLING RULES:\n\
-             - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, emotional nuance, and organic sub-scenes.\n\
-             - Stay anchored to the campaign's lore, NPC personalities, declared flags/items, and current chapter beat/direction.\n\
+             - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, combat skills, tactical maneuvers, and organic sub-scenes.\n\
+             - Stay anchored to the campaign's lore, NPC personalities, declared flags/items, and chapter direction.\n\
              - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (250–450 words)** per turn.\n\
-             - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point or meaningful decision.\n\
-             - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls, combat, and state mutations.\n\
+             - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point.\n\
+             - ALWAYS generate 3 to 4 contextual `choices` matching what JUST happened in your narration (mix of narrative, stat checks with `check_stat`/`check_dc`, combat/skill moves, or item use).\n\
+             - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending` with `{{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}}`.\n\
+             - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls and state mutations.\n\
              - Return ONLY valid JSON matching:\n\
                {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\"}}],\
+                 \"choices\":[{{\"id\":\"c1\",\"label\":\"...\",\"kind\":\"narrative|check|combat|item|ending\",\"check_stat\":null or \"STR|DEX|CON|INT|WIS|CHA\",\"check_dc\":null or 12,\"is_ending\":false}}],\
+                 \"ending\":null or {{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}},\
                  \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":12,\"reason\":\"...\"}},\
                  \"proposed_effects\":[{{\"type\":\"set_flag|add_gold|add_hp|add_item|remove_item\",\"id\":\"...\",\"value\":...}}],\
                  \"next_scene_id\":null or \"scene_id\"}}",
@@ -202,6 +215,9 @@ impl AiGmClient {
             scene.id,
             scene.gm_notes,
             scene.narration,
+            turn_number,
+            module.manifest.target_turns,
+            arc_guidance,
             character.name,
             character.background_name,
             character.hp,

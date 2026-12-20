@@ -448,6 +448,63 @@ export default function App() {
         </div>
       )}
 
+      {/* Epilogue / Ending Card Modal */}
+      {snap?.ending_reached && screen === "play" && (
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5">
+          <div className="w-full max-w-sm rounded-2xl bg-[#1F1B15] border-2 border-[#F2C36B] p-5 space-y-4 shadow-[0_0_32px_rgba(242,195,107,0.25)]">
+            <div className="text-center space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-[#F2C36B]">
+                Chronicle Complete · {snap.ending_reached.outcome}
+              </div>
+              <h2 className="font-serif text-xl font-bold text-[#EAE1D7]">
+                {snap.ending_reached.title}
+              </h2>
+            </div>
+            {snap.ending_reached.epilogue && (
+              <p className="font-serif text-xs leading-relaxed text-[#D2C5B2] max-h-40 overflow-y-auto">
+                {snap.ending_reached.epilogue}
+              </p>
+            )}
+            <div className="grid grid-cols-3 gap-2 text-center font-mono text-xs tabular-nums">
+              <div className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 p-2">
+                <div className="text-[10px] text-[#9B8F7E]">Turns</div>
+                <div className="font-bold text-[#EAE1D7]">{snap.turn_number}</div>
+              </div>
+              <div className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 p-2">
+                <div className="text-[10px] text-[#9B8F7E]">HP</div>
+                <div className="font-bold text-[#6EE7B7]">
+                  {snap.character.hp}/{snap.character.max_hp}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 p-2">
+                <div className="text-[10px] text-[#9B8F7E]">Gold</div>
+                <div className="font-bold text-[#F2C36B]">{snap.character.gold}g</div>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <button
+                onClick={() => setScreen("library")}
+                className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
+              >
+                Return to Library
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    applySnapshot(await api.dismissEnding(snap.save_id));
+                  } catch (e) {
+                    notify(String(e));
+                  }
+                }}
+                className="w-full py-2 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#DCC399] font-bold text-xs"
+              >
+                Keep Playing (Post-Game)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Gemini Guide Sheet Modal */}
       {showGuide && <GeminiGuideModal onClose={() => setShowGuide(false)} onCopy={notify} />}
 
@@ -847,6 +904,17 @@ function PlayView({
           <span className="flex items-center gap-1 text-[#F2C36B]">
             <Coins className="w-3.5 h-3.5" /> {snap.character.gold}g
           </span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+              snap.arc_phase === "finale"
+                ? "bg-[#F2C36B]/25 text-[#F2C36B] border border-[#F2C36B]/50"
+                : snap.arc_phase === "climax"
+                  ? "bg-[#C85A32]/25 text-[#FFDAD6] border border-[#C85A32]/50"
+                  : "bg-[#231F19] text-[#DCC399] border border-[#4E4637]/60"
+            }`}
+          >
+            {snap.arc_phase.replace("_", " ")}
+          </span>
         </div>
       </header>
 
@@ -976,7 +1044,26 @@ function PlayView({
           </div>
         ) : (
           <div className="space-y-1.5">
-            {snap.available_choices.map((c) => (
+            {(snap.dynamic_choices.length > 0
+              ? snap.dynamic_choices.map((c) => ({
+                  id: c.id,
+                  label: c.label,
+                  enabled: true,
+                  check_stat: c.check_stat,
+                  check_dc: c.check_dc,
+                  kind: c.kind,
+                  is_ending: c.is_ending,
+                }))
+              : snap.available_choices.map((c) => ({
+                  id: c.id,
+                  label: c.label,
+                  enabled: c.enabled,
+                  check_stat: c.check_stat,
+                  check_dc: c.check_dc,
+                  kind: c.has_condition ? "special" : "narrative",
+                  is_ending: false,
+                }))
+            ).map((c) => (
               <button
                 key={c.id}
                 disabled={busy || !c.enabled}
@@ -984,17 +1071,35 @@ function PlayView({
                 className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium border flex items-center justify-between gap-2 transition ${
                   !c.enabled
                     ? "bg-[#1A1610] border-[#4E4637]/30 text-[#9B8F7E]/50 cursor-not-allowed"
-                    : c.has_condition
-                      ? "bg-[#231F19] border-[#F2C36B]/80 text-[#F2C36B]"
-                      : "bg-[#231F19] border-[#4E4637] text-[#EAE1D7] hover:border-[#F2C36B]"
+                    : c.is_ending || c.kind === "ending"
+                      ? "bg-[#F2C36B]/15 border-[#F2C36B] text-[#F2C36B]"
+                      : c.kind === "combat"
+                        ? "bg-[#93000A]/20 border-[#FFB4AB]/60 text-[#FFDAD6]"
+                        : c.kind === "item"
+                          ? "bg-[#052E16]/30 border-[#6EE7B7]/50 text-[#6EE7B7]"
+                          : c.kind === "special"
+                            ? "bg-[#231F19] border-[#F2C36B]/80 text-[#F2C36B]"
+                            : "bg-[#231F19] border-[#4E4637] text-[#EAE1D7] hover:border-[#F2C36B]"
                 }`}
               >
                 <span className="truncate">{c.label}</span>
-                {c.check_stat && c.check_dc !== null && (
-                  <span className="shrink-0 font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399]">
-                    {c.check_stat} {c.check_dc}
-                  </span>
-                )}
+                <span className="shrink-0 flex items-center gap-1">
+                  {c.is_ending && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#F2C36B] text-[#412D00] font-bold">
+                      END
+                    </span>
+                  )}
+                  {c.kind === "combat" && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#93000A] text-[#FFDAD6] font-bold">
+                      ATK
+                    </span>
+                  )}
+                  {c.check_stat && c.check_dc !== null && (
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399]">
+                      {c.check_stat} {c.check_dc}
+                    </span>
+                  )}
+                </span>
               </button>
             ))}
           </div>

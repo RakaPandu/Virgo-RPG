@@ -184,6 +184,19 @@ async fn use_item(
 }
 
 #[tauri::command]
+async fn dismiss_ending(
+    state: State<'_, AppState>,
+    save_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .dismiss_ending(&save_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn set_offline_mode(
     state: State<'_, AppState>,
     save_id: String,
@@ -356,6 +369,7 @@ pub fn run() {
             equip_item,
             unequip_slot,
             use_item,
+            dismiss_ending,
             set_offline_mode,
             get_config,
             save_config,

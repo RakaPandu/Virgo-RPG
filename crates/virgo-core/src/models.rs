@@ -257,8 +257,14 @@ pub struct Manifest {
     pub inventory_capacity: u32,
     #[serde(default)]
     pub starting_gold: i64,
+    #[serde(default = "default_target_turns")]
+    pub target_turns: u32,
     #[serde(default)]
     pub synopsis: String,
+}
+
+fn default_target_turns() -> u32 {
+    16
 }
 
 fn default_version() -> String {
@@ -553,6 +559,72 @@ pub struct ModuleSummary {
     pub imported_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryArcPhase {
+    #[default]
+    Setup,
+    RisingAction,
+    Climax,
+    Finale,
+}
+
+impl StoryArcPhase {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Setup => "Setup",
+            Self::RisingAction => "Rising Action",
+            Self::Climax => "Climax",
+            Self::Finale => "Finale",
+        }
+    }
+
+    pub fn from_progress(turn_number: u32, target_turns: u32) -> Self {
+        let target = target_turns.max(4) as f32;
+        let ratio = (turn_number as f32) / target;
+        if ratio < 0.25 {
+            Self::Setup
+        } else if ratio < 0.60 {
+            Self::RisingAction
+        } else if ratio < 0.90 {
+            Self::Climax
+        } else {
+            Self::Finale
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicChoice {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "default_choice_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub check_stat: Option<StatKind>,
+    #[serde(default)]
+    pub check_dc: Option<i32>,
+    #[serde(default)]
+    pub is_ending: bool,
+}
+
+fn default_choice_kind() -> String {
+    "narrative".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EndingSummary {
+    pub title: String,
+    #[serde(default = "default_outcome")]
+    pub outcome: String,
+    #[serde(default)]
+    pub epilogue: String,
+}
+
+fn default_outcome() -> String {
+    "victory".to_string()
+}
+
 /// Snapshot returned to UI after every deterministic Rust state change.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameStateSnapshot {
@@ -573,6 +645,11 @@ pub struct GameStateSnapshot {
     pub flags: BTreeMap<String, FlagValue>,
     pub current_scene: SceneDef,
     pub available_choices: Vec<ResolvedChoice>,
+    pub dynamic_choices: Vec<DynamicChoice>,
+    pub arc_phase: StoryArcPhase,
+    pub turn_number: u32,
+    pub target_turns: u32,
+    pub ending_reached: Option<EndingSummary>,
     pub active_combat: Option<CombatState>,
     pub last_dice_rolls: Vec<DiceRollResult>,
     pub recent_logs: Vec<TurnLogEntry>,
@@ -688,6 +765,10 @@ pub struct AiGmResponse {
     pub narration: String,
     #[serde(default)]
     pub npc_dialogue: Vec<NpcDialogueLine>,
+    #[serde(default)]
+    pub choices: Vec<DynamicChoice>,
+    #[serde(default)]
+    pub ending: Option<EndingSummary>,
     #[serde(default)]
     pub proposed_check: Option<ProposedCheck>,
     #[serde(default)]

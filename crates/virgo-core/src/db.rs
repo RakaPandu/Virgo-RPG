@@ -1,7 +1,7 @@
 use crate::error::VirgoError;
 use crate::models::{
-    AppConfig, CharacterState, CombatState, EquipmentSlot, FlagValue, InventoryEntry,
-    ModuleSummary, SaveSummary, TurnLogEntry,
+    AppConfig, CharacterState, CombatState, DynamicChoice, EndingSummary, EquipmentSlot, FlagValue,
+    InventoryEntry, ModuleSummary, SaveSummary, TurnLogEntry,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection};
@@ -19,6 +19,8 @@ pub struct StoredSave {
     pub inventory: Vec<InventoryEntry>,
     pub equipment: BTreeMap<EquipmentSlot, String>,
     pub combat: Option<CombatState>,
+    pub dynamic_choices: Vec<DynamicChoice>,
+    pub ending_reached: Option<EndingSummary>,
     pub offline_mode: bool,
     pub updated_at: String,
 }
@@ -73,6 +75,8 @@ impl Database {
                 inventory_json TEXT NOT NULL,
                 equipment_json TEXT NOT NULL,
                 combat_json TEXT,
+                dynamic_choices_json TEXT NOT NULL DEFAULT '[]',
+                ending_json TEXT,
                 offline_mode INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY(module_id) REFERENCES modules(id) ON DELETE CASCADE
@@ -97,6 +101,14 @@ impl Database {
             );
             ",
         )?;
+        // Safe migrations for existing saves created before dynamic choices & endings.
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN dynamic_choices_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = self
+            .conn
+            .execute("ALTER TABLE saves ADD COLUMN ending_json TEXT", []);
         Ok(())
     }
 
@@ -177,11 +189,17 @@ impl Database {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
+        let dynamic_choices_json = serde_json::to_string(&save.dynamic_choices)?;
+        let ending_json = save
+            .ending_reached
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         let now = Utc::now().to_rfc3339();
 
         self.conn.execute(
-            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, offline_mode, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, offline_mode, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET
                slot_name = excluded.slot_name,
                character_json = excluded.character_json,
@@ -190,6 +208,8 @@ impl Database {
                inventory_json = excluded.inventory_json,
                equipment_json = excluded.equipment_json,
                combat_json = excluded.combat_json,
+               dynamic_choices_json = excluded.dynamic_choices_json,
+               ending_json = excluded.ending_json,
                offline_mode = excluded.offline_mode,
                updated_at = excluded.updated_at",
             params![
@@ -202,6 +222,8 @@ impl Database {
                 inventory_json,
                 equipment_json,
                 combat_json,
+                dynamic_choices_json,
+                ending_json,
                 if save.offline_mode { 1 } else { 0 },
                 now
             ],
@@ -213,7 +235,7 @@ impl Database {
         let row = self
             .conn
             .query_row(
-                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, offline_mode, updated_at
+                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, offline_mode, updated_at
                  FROM saves WHERE id = ?1",
                 params![save_id],
                 |r| {
@@ -227,8 +249,10 @@ impl Database {
                         r.get::<_, String>(6)?,
                         r.get::<_, String>(7)?,
                         r.get::<_, Option<String>>(8)?,
-                        r.get::<_, i32>(9)?,
-                        r.get::<_, String>(10)?,
+                        r.get::<_, String>(9)?,
+                        r.get::<_, Option<String>>(10)?,
+                        r.get::<_, i32>(11)?,
+                        r.get::<_, String>(12)?,
                     ))
                 },
             )
@@ -244,8 +268,10 @@ impl Database {
             inventory: serde_json::from_str(&row.6)?,
             equipment: serde_json::from_str(&row.7)?,
             combat: row.8.map(|s| serde_json::from_str(&s)).transpose()?,
-            offline_mode: row.9 != 0,
-            updated_at: row.10,
+            dynamic_choices: serde_json::from_str(&row.9).unwrap_or_default(),
+            ending_reached: row.10.and_then(|s| serde_json::from_str(&s).ok()),
+            offline_mode: row.11 != 0,
+            updated_at: row.12,
         })
     }
 

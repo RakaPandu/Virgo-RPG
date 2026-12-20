@@ -175,6 +175,23 @@ export interface VisibleFlagState {
   value: FlagValue;
 }
 
+export type StoryArcPhase = "setup" | "rising_action" | "climax" | "finale";
+
+export interface DynamicChoice {
+  id: string;
+  label: string;
+  kind: string;
+  check_stat: StatKind | null;
+  check_dc: number | null;
+  is_ending: boolean;
+}
+
+export interface EndingSummary {
+  title: string;
+  outcome: string;
+  epilogue: string;
+}
+
 export interface GameStateSnapshot {
   save_id: string;
   slot_name: string;
@@ -206,6 +223,11 @@ export interface GameStateSnapshot {
     is_ending: boolean;
   };
   available_choices: ResolvedChoice[];
+  dynamic_choices: DynamicChoice[];
+  arc_phase: StoryArcPhase;
+  turn_number: number;
+  target_turns: number;
+  ending_reached: EndingSummary | null;
   active_combat: CombatState | null;
   last_dice_rolls: DiceRollResult[];
   recent_logs: TurnLogEntry[];

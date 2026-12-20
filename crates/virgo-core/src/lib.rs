@@ -16,8 +16,8 @@ use crate::error::VirgoError;
 use crate::expr::EvalContext;
 use crate::models::{
     AppConfig, CharacterState, CombatState, EffectOp, EquipmentSlot, FlagType, FlagValue,
-    GameStateSnapshot, InventoryEntry, ModuleSummary, NpcDialogueLine, SaveSummary, StoryModule,
-    TurnLogEntry, ValidationIssue, VisibleFlagState,
+    GameStateSnapshot, InventoryEntry, ModuleSummary, NpcDialogueLine, SaveSummary, StoryArcPhase,
+    StoryModule, TurnLogEntry, ValidationIssue, VisibleFlagState,
 };
 use crate::rules::{
     add_item_to_inventory, apply_effects, compute_derived_stats, equip_item, inventory_used,
@@ -245,6 +245,8 @@ impl VirgoEngine {
             inventory,
             equipment: bg.starting_equipment.clone(),
             combat,
+            dynamic_choices: Vec::new(),
+            ending_reached: None,
             offline_mode: config.offline_mode_default,
             updated_at: Utc::now().to_rfc3339(),
         };
@@ -297,80 +299,107 @@ impl VirgoEngine {
             .cloned()
             .ok_or_else(|| VirgoError::NotFound("Current scene missing".to_string()))?;
 
-        let choice = scene
-            .choices
-            .iter()
-            .find(|c| c.id == choice_id)
-            .ok_or_else(|| VirgoError::NotFound(format!("Choice '{choice_id}' not found")))?;
-
         let (eff_stats, equip_bonuses, ac) =
             compute_derived_stats(&save.character, &save.equipment, &module.items);
 
         let mut dice_rolls = Vec::new();
-        let mut notes = apply_effects(
-            &choice.effects,
-            &mut save.character,
-            &mut save.inventory,
-            &mut save.flags,
-            &module,
-        );
-
+        let mut notes: Vec<String> = Vec::new();
         let mut check_summary = String::new();
-        let next_scene_id = if let Some(check) = &choice.check {
-            let stat_mod = eff_stats.get_mod(check.stat);
-            let eq_b = equip_bonuses.get(&check.stat).copied().unwrap_or(0);
-            let roll = roll_d20_check(
-                &format!("{} Check", check.stat.as_str()),
-                stat_mod,
-                eq_b,
-                check.dc,
-                RollMode::Normal,
-            );
-            let passed = roll.success.unwrap_or(false);
-            check_summary = format!(
-                " [Dice Check: {} rolled {} vs DC {} -> {}]",
-                check.stat.as_str(),
-                roll.total,
-                check.dc,
-                if passed { "SUCCESS" } else { "FAILURE" }
-            );
-            dice_rolls.push(roll);
+        let turn_num = self.db.next_turn_number(&save.id)?;
+        let arc_phase = StoryArcPhase::from_progress(turn_num, module.manifest.target_turns);
 
-            if passed {
-                notes.extend(apply_effects(
-                    &choice.on_success,
-                    &mut save.character,
-                    &mut save.inventory,
-                    &mut save.flags,
-                    &module,
-                ));
-                choice
-                    .success_scene
-                    .clone()
-                    .or_else(|| choice.next_scene.clone())
-                    .unwrap_or_else(|| save.current_scene_id.clone())
-            } else {
-                notes.extend(apply_effects(
-                    &choice.on_failure,
-                    &mut save.character,
-                    &mut save.inventory,
-                    &mut save.flags,
-                    &module,
-                ));
-                choice
-                    .failure_scene
-                    .clone()
-                    .or_else(|| choice.next_scene.clone())
-                    .unwrap_or_else(|| save.current_scene_id.clone())
+        let (choice_label, ending_requested) = if let Some(dyn_c) = save
+            .dynamic_choices
+            .iter()
+            .find(|c| c.id == choice_id)
+            .cloned()
+        {
+            if let (Some(stat), Some(dc)) = (dyn_c.check_stat, dyn_c.check_dc) {
+                let roll = roll_d20_check(
+                    &format!("{} Check", stat.as_str()),
+                    eff_stats.get_mod(stat),
+                    equip_bonuses.get(&stat).copied().unwrap_or(0),
+                    dc,
+                    RollMode::Normal,
+                );
+                let passed = roll.success.unwrap_or(false);
+                check_summary = format!(
+                    " [Dice Check: {} rolled {} vs DC {} -> {}]",
+                    stat.as_str(),
+                    roll.total,
+                    dc,
+                    if passed { "SUCCESS" } else { "FAILURE" }
+                );
+                dice_rolls.push(roll);
             }
+            (dyn_c.label, dyn_c.is_ending)
         } else {
-            choice
-                .next_scene
-                .clone()
-                .unwrap_or_else(|| save.current_scene_id.clone())
+            let choice = scene
+                .choices
+                .iter()
+                .find(|c| c.id == choice_id)
+                .ok_or_else(|| VirgoError::NotFound(format!("Choice '{choice_id}' not found")))?;
+            notes.extend(apply_effects(
+                &choice.effects,
+                &mut save.character,
+                &mut save.inventory,
+                &mut save.flags,
+                &module,
+            ));
+            let next_scene_id = if let Some(check) = &choice.check {
+                let roll = roll_d20_check(
+                    &format!("{} Check", check.stat.as_str()),
+                    eff_stats.get_mod(check.stat),
+                    equip_bonuses.get(&check.stat).copied().unwrap_or(0),
+                    check.dc,
+                    RollMode::Normal,
+                );
+                let passed = roll.success.unwrap_or(false);
+                check_summary = format!(
+                    " [Dice Check: {} rolled {} vs DC {} -> {}]",
+                    check.stat.as_str(),
+                    roll.total,
+                    check.dc,
+                    if passed { "SUCCESS" } else { "FAILURE" }
+                );
+                dice_rolls.push(roll);
+                if passed {
+                    notes.extend(apply_effects(
+                        &choice.on_success,
+                        &mut save.character,
+                        &mut save.inventory,
+                        &mut save.flags,
+                        &module,
+                    ));
+                    choice
+                        .success_scene
+                        .clone()
+                        .or_else(|| choice.next_scene.clone())
+                        .unwrap_or_else(|| save.current_scene_id.clone())
+                } else {
+                    notes.extend(apply_effects(
+                        &choice.on_failure,
+                        &mut save.character,
+                        &mut save.inventory,
+                        &mut save.flags,
+                        &module,
+                    ));
+                    choice
+                        .failure_scene
+                        .clone()
+                        .or_else(|| choice.next_scene.clone())
+                        .unwrap_or_else(|| save.current_scene_id.clone())
+                }
+            } else {
+                choice
+                    .next_scene
+                    .clone()
+                    .unwrap_or_else(|| save.current_scene_id.clone())
+            };
+            let _ = self.transition_scene(&mut save, &module, &next_scene_id, &mut notes)?;
+            (choice.label.clone(), false)
         };
 
-        let _ = self.transition_scene(&mut save, &module, &next_scene_id, &mut notes)?;
         let target_scene = module
             .scenes
             .get(&save.current_scene_id)
@@ -387,12 +416,20 @@ impl VirgoEngine {
             &save.equipment,
             &save.inventory,
             &save.flags,
+            turn_num,
+            arc_phase,
         );
         let action_prompt = format!(
-            "Player chose: \"{}\"{}. Outcomes already resolved by Rust: [{}]. \
-             Narrate the transition and this new scene beat in rich Elastic Spine novel style (3–5 paragraphs, 250–450 words), staying anchored to the blueprint and NPC voices.",
-            choice.label,
+            "Player chose: \"{}\"{}.{} Outcomes already resolved by Rust: [{}]. \
+             Narrate this beat in rich Elastic Spine novel style (3–5 paragraphs, 250–450 words), \
+             and generate 3–4 fresh contextual choices.",
+            choice_label,
             check_summary,
+            if ending_requested {
+                " This is a FINALE ending choice — write a deeply satisfying epilogue and populate `ending`."
+            } else {
+                ""
+            },
             notes.join(" ")
         );
 
@@ -401,9 +438,15 @@ impl VirgoEngine {
             .run_turn(&config, &sys_prompt, &recent_logs, &action_prompt)
             .await?;
 
+        if !ai_resp.choices.is_empty() {
+            save.dynamic_choices = ai_resp.choices;
+        }
+        if ai_resp.ending.is_some() {
+            save.ending_reached = ai_resp.ending;
+        }
+
         self.db.save_game(&save)?;
 
-        let turn_num = self.db.next_turn_number(&save.id)?;
         let full_narration = if notes.is_empty() {
             ai_resp.narration
         } else {
@@ -413,7 +456,7 @@ impl VirgoEngine {
             id: Uuid::new_v4().to_string(),
             turn_number: turn_num,
             scene_id: save.current_scene_id.clone(),
-            player_action: choice.label.clone(),
+            player_action: choice_label,
             narration: full_narration,
             npc_dialogue: ai_resp.npc_dialogue,
             dice_rolls: dice_rolls.clone(),
@@ -555,6 +598,8 @@ impl VirgoEngine {
         let (eff_stats, equip_bonuses, ac) =
             compute_derived_stats(&save.character, &save.equipment, &module.items);
         let recent_logs = self.db.list_turn_logs(&save.id, 6)?;
+        let turn_num = self.db.next_turn_number(&save.id)?;
+        let arc_phase = StoryArcPhase::from_progress(turn_num, module.manifest.target_turns);
         let sys_prompt = AiGmClient::build_system_prompt(
             &module,
             &scene,
@@ -564,6 +609,8 @@ impl VirgoEngine {
             &save.equipment,
             &save.inventory,
             &save.flags,
+            turn_num,
+            arc_phase,
         );
 
         let ai_resp = self
@@ -650,9 +697,15 @@ impl VirgoEngine {
             }
         }
 
+        if !ai_resp.choices.is_empty() {
+            save.dynamic_choices = ai_resp.choices;
+        }
+        if ai_resp.ending.is_some() {
+            save.ending_reached = ai_resp.ending;
+        }
+
         self.db.save_game(&save)?;
 
-        let turn_num = self.db.next_turn_number(&save.id)?;
         let log = TurnLogEntry {
             id: Uuid::new_v4().to_string(),
             turn_number: turn_num,
@@ -818,6 +871,14 @@ impl VirgoEngine {
         self.build_snapshot(&save, &module, roll_opt.into_iter().collect())
     }
 
+    pub fn dismiss_ending(&mut self, save_id: &str) -> Result<GameStateSnapshot, VirgoError> {
+        let mut save = self.db.load_save(save_id)?;
+        let module = self.get_module(&save.module_id)?;
+        save.ending_reached = None;
+        self.db.save_game(&save)?;
+        self.build_snapshot(&save, &module, Vec::new())
+    }
+
     pub fn set_offline_mode(
         &mut self,
         save_id: &str,
@@ -895,6 +956,8 @@ impl VirgoEngine {
             module.manifest.inventory_mode,
         );
         let recent_logs = self.db.list_turn_logs(&save.id, 30)?;
+        let turn_number = recent_logs.last().map_or(1, |l| l.turn_number);
+        let arc_phase = StoryArcPhase::from_progress(turn_number, module.manifest.target_turns);
 
         let mut visible_flags = Vec::new();
         let mut hidden_flag_count = 0u32;
@@ -939,6 +1002,11 @@ impl VirgoEngine {
             flags: save.flags.clone(),
             current_scene: scene,
             available_choices,
+            dynamic_choices: save.dynamic_choices.clone(),
+            arc_phase,
+            turn_number,
+            target_turns: module.manifest.target_turns,
+            ending_reached: save.ending_reached.clone(),
             active_combat: save.combat.clone(),
             last_dice_rolls,
             recent_logs,
