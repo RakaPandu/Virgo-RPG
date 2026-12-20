@@ -1,0 +1,1494 @@
+import React, { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Coins,
+  Copy,
+  Dices,
+  Lock,
+  Plus,
+  ScrollText,
+  Send,
+  Settings,
+  Shield,
+  Sparkles,
+  Swords,
+  Trash2,
+  User,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { api } from "./api";
+import { GEMINI_PROMPT_1, GEMINI_PROMPT_2, ZIP_CHECKLIST_TREE } from "./prompts";
+import {
+  statMod,
+  type AppConfig,
+  type DiceRollResult,
+  type EquipmentSlot,
+  type GameStateSnapshot,
+  type ItemCategory,
+  type ModuleSummary,
+  type SafetyThreshold,
+  type SaveSummary,
+  type StatKind,
+  type StoryModule,
+} from "./types";
+
+type Screen = "library" | "setup" | "play" | "character" | "journal" | "settings";
+
+const SLOT_LABELS: { key: EquipmentSlot; label: string }[] = [
+  { key: "head", label: "Head" },
+  { key: "body", label: "Body" },
+  { key: "main_hand", label: "Main Hand" },
+  { key: "off_hand", label: "Off Hand" },
+  { key: "hands", label: "Hands" },
+  { key: "feet", label: "Feet" },
+  { key: "accessory_1", label: "Ring 1" },
+  { key: "accessory_2", label: "Ring 2" },
+];
+
+const RARITY_BORDER: Record<string, string> = {
+  common: "border-[#9B8F7E]/50",
+  uncommon: "border-[#6EE7B7]/60",
+  rare: "border-[#7192C9]/70",
+  epic: "border-[#C084FC]/70",
+  legendary: "border-[#F2C36B]",
+};
+
+export default function App() {
+  const [screen, setScreen] = useState<Screen>("library");
+  const [modules, setModules] = useState<ModuleSummary[]>([]);
+  const [activeModule, setActiveModule] = useState<StoryModule | null>(null);
+  const [saves, setSaves] = useState<SaveSummary[]>([]);
+  const [snap, setSnap] = useState<GameStateSnapshot | null>(null);
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sceneArtUrl, setSceneArtUrl] = useState<string | null>(null);
+  const [diceModal, setDiceModal] = useState<DiceRollResult | null>(null);
+  const [cacheBytes, setCacheBytes] = useState(0);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const refreshLibrary = async () => {
+    try {
+      const list = await api.listModules();
+      setModules(list);
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  useEffect(() => {
+    refreshLibrary();
+    api.getConfig().then(setConfig).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (snap?.accent_color) {
+      document.documentElement.style.setProperty("--module-accent", snap.accent_color);
+    }
+  }, [snap?.accent_color]);
+
+  // Auto-resolve pre-bundled scene artwork from module assets/ when scene changes.
+  useEffect(() => {
+    if (!snap) return;
+    let cancelled = false;
+    setSceneArtUrl(null);
+    api
+      .resolveModuleAsset(snap.module_id, `scenes/${snap.current_scene.id}`)
+      .then((path) => {
+        if (!cancelled && path) {
+          setSceneArtUrl(convertFileSrc(path));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [snap?.module_id, snap?.current_scene.id]);
+
+  const openModuleSetup = async (moduleId: string) => {
+    try {
+      const [mod, modSaves] = await Promise.all([api.getModule(moduleId), api.listSaves(moduleId)]);
+      setActiveModule(mod);
+      setSaves(modSaves);
+      setScreen("setup");
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleImportZip = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "Virgo Story Pack", extensions: ["zip"] }],
+      });
+      if (!selected || Array.isArray(selected)) return;
+      setBusy(true);
+      const res = await api.importZipModule(selected);
+      await refreshLibrary();
+      if (res.issues.length > 0) {
+        notify(`Imported "${res.title}" with ${res.issues.length} validation warning(s).`);
+        if (res.gemini_fix_prompt) {
+          await navigator.clipboard?.writeText(res.gemini_fix_prompt);
+        }
+      } else {
+        notify(`Imported "${res.title}" cleanly!`);
+      }
+    } catch (e) {
+      notify(`Import failed: ${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applySnapshot = (next: GameStateSnapshot, showRoll = false) => {
+    setSnap(next);
+    if (showRoll && next.last_dice_rolls.length > 0) {
+      setDiceModal(next.last_dice_rolls[0]);
+    }
+  };
+
+  const openSettings = async () => {
+    try {
+      const [cfg, bytes] = await Promise.all([api.getConfig(), api.getImageCacheSize()]);
+      setConfig(cfg);
+      setCacheBytes(bytes);
+      setScreen("settings");
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full max-w-[430px] mx-auto bg-[#16130D] text-[#EAE1D7] flex flex-col relative shadow-2xl border-x border-[#4E4637]/30">
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {screen === "library" && (
+          <LibraryView
+            modules={modules}
+            busy={busy}
+            onOpenGuide={() => setShowGuide(true)}
+            onOpenSettings={openSettings}
+            onSelectModule={openModuleSetup}
+            onImportZip={handleImportZip}
+          />
+        )}
+
+        {screen === "setup" && activeModule && (
+          <CharacterSetupView
+            module={activeModule}
+            saves={saves}
+            busy={busy}
+            onBack={() => setScreen("library")}
+            onStart={async (bgId, name) => {
+              setBusy(true);
+              try {
+                const s = await api.startNewGame(
+                  activeModule.manifest.id,
+                  bgId,
+                  name,
+                  `${name || "Hero"} — Save`,
+                );
+                setSceneArtUrl(null);
+                applySnapshot(s);
+                setScreen("play");
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onLoadSave={async (saveId) => {
+              setBusy(true);
+              try {
+                const s = await api.loadGame(saveId);
+                setSceneArtUrl(null);
+                applySnapshot(s);
+                setScreen("play");
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onDeleteSave={async (saveId) => {
+              await api.deleteSave(saveId);
+              setSaves(await api.listSaves(activeModule.manifest.id));
+            }}
+          />
+        )}
+
+        {screen === "play" && snap && (
+          <PlayView
+            snap={snap}
+            busy={busy}
+            sceneArtUrl={sceneArtUrl}
+            onBack={() => setScreen("library")}
+            onToggleOffline={async () => {
+              const s = await api.setOfflineMode(snap.save_id, !snap.offline_mode);
+              applySnapshot(s);
+            }}
+            onGenerateArt={async () => {
+              setBusy(true);
+              try {
+                const path = await api.generateSceneArt(
+                  snap.module_id,
+                  snap.current_scene.image_prompt || snap.current_scene.title,
+                );
+                setSceneArtUrl(convertFileSrc(path));
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onChoose={async (choiceId) => {
+              setBusy(true);
+              try {
+                const s = await api.chooseOption(snap.save_id, choiceId);
+                applySnapshot(s, true);
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onFreeText={async (text) => {
+              setBusy(true);
+              try {
+                const s = await api.submitFreeText(snap.save_id, text);
+                applySnapshot(s, true);
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onCombatAction={async (action, itemId) => {
+              setBusy(true);
+              try {
+                const s = await api.combatAction(snap.save_id, action, itemId);
+                applySnapshot(s, true);
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        )}
+
+        {screen === "character" && snap && activeModule && (
+          <CharacterView
+            snap={snap}
+            module={activeModule}
+            onEquip={async (itemId) => {
+              try {
+                applySnapshot(await api.equipItem(snap.save_id, itemId));
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
+            onUnequip={async (slot) => {
+              try {
+                applySnapshot(await api.unequipSlot(snap.save_id, slot));
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
+            onUseItem={async (itemId) => {
+              try {
+                applySnapshot(await api.useItem(snap.save_id, itemId), true);
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
+          />
+        )}
+
+        {screen === "journal" && snap && activeModule && (
+          <JournalView snap={snap} module={activeModule} />
+        )}
+
+        {screen === "settings" && config && (
+          <SettingsView
+            config={config}
+            cacheBytes={cacheBytes}
+            onBack={() => setScreen(snap ? "play" : "library")}
+            onSave={async (nextCfg) => {
+              await api.saveConfig(nextCfg);
+              setConfig(nextCfg);
+              notify("Settings saved.");
+            }}
+            onTestConnection={async (nextCfg) => {
+              await api.saveConfig(nextCfg);
+              setConfig(nextCfg);
+              try {
+                const res = await api.testLlmConnection();
+                notify(res);
+              } catch (e) {
+                notify(`Test failed: ${e}`);
+              }
+            }}
+            onClearCache={async () => {
+              await api.clearImageCache();
+              setCacheBytes(0);
+              notify("Image cache cleared.");
+            }}
+          />
+        )}
+      </div>
+
+      {/* Bottom Navigation Bar (shared on main tabs) */}
+      {(screen === "library" || screen === "play" || screen === "character" || screen === "journal") && (
+        <nav className="sticky bottom-0 z-20 bg-[#110E08]/95 backdrop-blur border-t border-[#4E4637]/60 px-2 py-2 flex justify-around">
+          <NavBtn
+            icon={<BookOpen className="w-5 h-5" />}
+            label="Library"
+            active={screen === "library"}
+            onClick={() => setScreen("library")}
+          />
+          <NavBtn
+            icon={<Swords className="w-5 h-5" />}
+            label="Play"
+            active={screen === "play"}
+            disabled={!snap}
+            onClick={() => snap && setScreen("play")}
+          />
+          <NavBtn
+            icon={<User className="w-5 h-5" />}
+            label="Character"
+            active={screen === "character"}
+            disabled={!snap}
+            onClick={() => snap && setScreen("character")}
+          />
+          <NavBtn
+            icon={<ScrollText className="w-5 h-5" />}
+            label="Journal"
+            active={screen === "journal"}
+            disabled={!snap}
+            onClick={() => snap && setScreen("journal")}
+          />
+        </nav>
+      )}
+
+      {/* Dice Roll Modal */}
+      {diceModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6"
+          onClick={() => setDiceModal(null)}
+        >
+          <div
+            className={`w-full max-w-sm rounded-xl bg-[#1F1B15] border-2 p-5 text-center ${
+              diceModal.is_nat_20
+                ? "border-[#F2C36B] shadow-[0_0_24px_rgba(242,195,107,0.35)]"
+                : diceModal.is_nat_1
+                  ? "border-[#FFB4AB]"
+                  : "border-[#4E4637]"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-center gap-2 text-[#F2C36B] mb-2">
+              <Dices className="w-5 h-5" />
+              <span className="text-xs font-bold uppercase tracking-wider">{diceModal.label}</span>
+            </div>
+            <div className="font-mono text-4xl font-bold tabular-nums text-[#EAE1D7] my-2">
+              {diceModal.total}
+            </div>
+            <div className="font-mono text-xs text-[#D2C5B2] tabular-nums mb-3">
+              {diceModal.expression} [{diceModal.rolls.join(", ")}]
+              {diceModal.target_dc !== null ? ` vs DC ${diceModal.target_dc}` : ""}
+            </div>
+            {diceModal.is_nat_20 && (
+              <div className="text-sm font-bold text-[#F2C36B] mb-3">NATURAL 20 — CRITICAL!</div>
+            )}
+            {diceModal.is_nat_1 && (
+              <div className="text-sm font-bold text-[#FFB4AB] mb-3">NATURAL 1 — FUMBLE!</div>
+            )}
+            {!diceModal.is_nat_20 && !diceModal.is_nat_1 && diceModal.success !== null && (
+              <div
+                className={`text-sm font-bold mb-3 ${
+                  diceModal.success ? "text-[#6EE7B7]" : "text-[#FFB4AB]"
+                }`}
+              >
+                {diceModal.success ? "Success" : "Failed"}
+              </div>
+            )}
+            <button
+              className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
+              onClick={() => setDiceModal(null)}
+            >
+              Continue
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Gemini Guide Sheet Modal */}
+      {showGuide && <GeminiGuideModal onClose={() => setShowGuide(false)} onCopy={notify} />}
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[#2E2923] border border-[#F2C36B]/50 text-xs text-[#EAE1D7] shadow-lg max-w-[90%] text-center">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NavBtn({
+  icon,
+  label,
+  active,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex flex-col items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold transition ${
+        active
+          ? "text-[#F2C36B]"
+          : disabled
+            ? "text-[#9B8F7E]/40 cursor-not-allowed"
+            : "text-[#D2C5B2] hover:text-[#F2C36B]"
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function LibraryView({
+  modules,
+  busy,
+  onOpenGuide,
+  onOpenSettings,
+  onSelectModule,
+  onImportZip,
+}: {
+  modules: ModuleSummary[];
+  busy: boolean;
+  onOpenGuide: () => void;
+  onOpenSettings: () => void;
+  onSelectModule: (id: string) => void;
+  onImportZip: () => void;
+}) {
+  const [covers, setCovers] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    modules.forEach((m) => {
+      api
+        .resolveModuleAsset(m.id, "cover")
+        .then((p) => {
+          if (p) setCovers((prev) => ({ ...prev, [m.id]: convertFileSrc(p) }));
+        })
+        .catch(() => {});
+    });
+  }, [modules]);
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 pb-24 space-y-4">
+      <header className="flex items-center justify-between gap-2">
+        <h1 className="font-serif text-2xl font-bold text-[#F2C36B] tracking-tight">Virgo</h1>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={onOpenGuide}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#231F19] border border-[#4E4637] text-xs font-bold text-[#DCC399] hover:border-[#F2C36B]"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#F2C36B]" />
+            Gemini Guide
+          </button>
+          <button
+            onClick={onOpenSettings}
+            className="p-2 rounded-full bg-[#231F19] border border-[#4E4637] text-[#D2C5B2] hover:text-[#F2C36B]"
+            aria-label="Settings"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {modules.length === 0 ? (
+        <div className="rounded-xl bg-[#1F1B15] border border-[#4E4637]/70 p-6 text-center space-y-3">
+          <p className="font-serif text-base text-[#EAE1D7]">No story packs imported yet.</p>
+          <p className="text-xs text-[#9B8F7E]">
+            Use the Gemini Guide to generate a modular .zip story pack, or import one from your
+            device.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {modules.map((m, idx) => (
+            <div
+              key={m.id}
+              className={`rounded-xl overflow-hidden bg-[#1F1B15] border ${
+                idx === 0 ? "border-[#F2C36B]/70" : "border-[#4E4637]/70"
+              }`}
+            >
+              {covers[m.id] && (
+                <img
+                  src={covers[m.id]}
+                  alt={m.title}
+                  className="w-full h-36 object-cover border-b border-[#4E4637]/50"
+                />
+              )}
+              <div className="p-4">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span
+                    className="text-xs font-bold px-2.5 py-0.5 rounded-full"
+                    style={{ backgroundColor: m.accent_color, color: "#0F0F0F" }}
+                  >
+                    {m.genre}
+                  </span>
+                  <span className="text-xs text-[#9B8F7E] tabular-nums">
+                    {m.save_count} save{m.save_count === 1 ? "" : "s"}
+                  </span>
+                </div>
+                <h2 className="font-serif text-lg font-bold text-[#EAE1D7] mb-1">{m.title}</h2>
+                <p className="text-xs text-[#D2C5B2] line-clamp-2 mb-3">{m.synopsis}</p>
+                <button
+                  onClick={() => onSelectModule(m.id)}
+                  className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm hover:brightness-105"
+                >
+                  {m.save_count > 0 ? "Continue / Manage Saves" : "Start Chronicle"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <button
+        disabled={busy}
+        onClick={onImportZip}
+        className="w-full py-3 rounded-xl border border-dashed border-[#F2C36B]/70 bg-[#231F19] text-[#F2C36B] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#2E2923]"
+      >
+        <Plus className="w-4 h-4" />
+        Import Story Pack (.zip)
+      </button>
+    </div>
+  );
+}
+
+function CharacterSetupView({
+  module,
+  saves,
+  busy,
+  onBack,
+  onStart,
+  onLoadSave,
+  onDeleteSave,
+}: {
+  module: StoryModule;
+  saves: SaveSummary[];
+  busy: boolean;
+  onBack: () => void;
+  onStart: (bgId: string, name: string) => void;
+  onLoadSave: (saveId: string) => void;
+  onDeleteSave: (saveId: string) => void;
+}) {
+  const [tab, setTab] = useState<"new" | "saves">(saves.length > 0 ? "saves" : "new");
+  const [selectedBg, setSelectedBg] = useState(module.backgrounds[0]?.id ?? "");
+  const [charName, setCharName] = useState("Kaelen");
+  const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
+  const bg = module.backgrounds.find((b) => b.id === selectedBg) ?? module.backgrounds[0];
+
+  useEffect(() => {
+    if (!bg) return;
+    let cancelled = false;
+    setPortraitUrl(null);
+    api
+      .resolveModuleAsset(module.manifest.id, `portraits/${bg.id}`)
+      .then((p) => {
+        if (!cancelled && p) setPortraitUrl(convertFileSrc(p));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [module.manifest.id, bg?.id]);
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <header className="flex items-center gap-3">
+        <button
+          onClick={onBack}
+          className="p-2 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#EAE1D7] shrink-0"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+        <h1 className="font-serif text-lg font-bold truncate flex-1">{module.manifest.title}</h1>
+      </header>
+
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08] border border-[#4E4637]/60">
+        <button
+          onClick={() => setTab("new")}
+          className={`py-2 rounded-md text-xs font-bold ${
+            tab === "new" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          New Chronicle
+        </button>
+        <button
+          onClick={() => setTab("saves")}
+          className={`py-2 rounded-md text-xs font-bold ${
+            tab === "saves" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Save Slots ({saves.length})
+        </button>
+      </div>
+
+      {tab === "new" && bg && (
+        <div className="space-y-4">
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {module.backgrounds.map((b) => (
+              <button
+                key={b.id}
+                onClick={() => setSelectedBg(b.id)}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold shrink-0 border ${
+                  b.id === bg.id
+                    ? "bg-[#2E2923] border-[#F2C36B] text-[#F2C36B]"
+                    : "bg-[#1F1B15] border-[#4E4637] text-[#D2C5B2]"
+                }`}
+              >
+                {b.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-xl bg-[#1F1B15] border border-[#4E4637] p-4 space-y-3">
+            <div className="flex items-center gap-3">
+              {portraitUrl && (
+                <img
+                  src={portraitUrl}
+                  alt={bg.name}
+                  className="w-16 h-16 rounded-lg object-cover border border-[#F2C36B]/60 shrink-0"
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                <h2 className="font-serif text-lg font-bold text-[#F2C36B] truncate">{bg.name}</h2>
+                <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#2E2923] text-[#EAE1D7]">
+                  HP {bg.max_hp}
+                </span>
+              </div>
+            </div>
+            <p className="font-serif text-sm text-[#D2C5B2] leading-relaxed">{bg.bio}</p>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(["STR", "DEX", "CON", "INT", "WIS", "CHA"] as StatKind[]).map((stat) => (
+                <div
+                  key={stat}
+                  className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 p-2 text-center"
+                >
+                  <div className="text-[11px] text-[#9B8F7E] font-bold">{stat}</div>
+                  <div className="font-mono text-sm font-bold text-[#EAE1D7] tabular-nums">
+                    {bg.stats[stat]}{" "}
+                    <span className="text-[#F2C36B]">({statMod(bg.stats[stat])})</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-[#D2C5B2]">Character Name</label>
+            <input
+              value={charName}
+              onChange={(e) => setCharName(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-lg bg-[#110E08] border border-[#4E4637] text-sm text-[#EAE1D7] focus:border-[#F2C36B] outline-none"
+              placeholder="Enter your hero's name"
+            />
+          </div>
+
+          <button
+            disabled={busy}
+            onClick={() => onStart(bg.id, charName)}
+            className="w-full py-3 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
+          >
+            Begin Chronicle
+          </button>
+        </div>
+      )}
+
+      {tab === "saves" && (
+        <div className="space-y-2.5">
+          {saves.length === 0 ? (
+            <p className="text-xs text-[#9B8F7E] text-center py-6">No save slots yet.</p>
+          ) : (
+            saves.map((s) => (
+              <div
+                key={s.id}
+                className="rounded-xl bg-[#1F1B15] border border-[#4E4637] p-3 flex items-center justify-between gap-2"
+              >
+                <button className="flex-1 text-left min-w-0" onClick={() => onLoadSave(s.id)}>
+                  <div className="font-bold text-sm text-[#EAE1D7] truncate">{s.character_name}</div>
+                  <div className="font-mono text-xs text-[#9B8F7E] tabular-nums">
+                    HP {s.hp}/{s.max_hp} · {s.gold}g · {s.current_scene_id}
+                  </div>
+                </button>
+                <button
+                  onClick={() => onDeleteSave(s.id)}
+                  className="p-2 text-[#9B8F7E] hover:text-[#FFB4AB]"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlayView({
+  snap,
+  busy,
+  sceneArtUrl,
+  onBack,
+  onToggleOffline,
+  onGenerateArt,
+  onChoose,
+  onFreeText,
+  onCombatAction,
+}: {
+  snap: GameStateSnapshot;
+  busy: boolean;
+  sceneArtUrl: string | null;
+  onBack: () => void;
+  onToggleOffline: () => void;
+  onGenerateArt: () => void;
+  onChoose: (choiceId: string) => void;
+  onFreeText: (text: string) => void;
+  onCombatAction: (action: "attack" | "flee" | "use_item", itemId?: string) => void;
+}) {
+  const [freeText, setFreeText] = useState("");
+  const hpPct = Math.max(0, Math.min(100, (snap.character.hp / Math.max(1, snap.character.max_hp)) * 100));
+
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden">
+      {/* Aligned Sticky Header (matches Stitch fix) */}
+      <header className="sticky top-0 z-20 bg-[#110E08]/95 backdrop-blur border-b border-[#4E4637]/60 px-3 py-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2.5">
+          <button
+            onClick={onBack}
+            className="shrink-0 whitespace-nowrap p-1.5 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#EAE1D7]"
+            aria-label="Back to Library"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <span className="min-w-0 flex-1 truncate font-serif text-sm font-bold text-[#EAE1D7]">
+            {snap.current_scene.chapter || snap.current_scene.title}
+          </span>
+          <button
+            onClick={onToggleOffline}
+            className={`shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${
+              snap.offline_mode
+                ? "bg-[#231F19] border-[#4E4637] text-[#9B8F7E]"
+                : "bg-[#2E2923] border-[#F2C36B]/70 text-[#F2C36B]"
+            }`}
+          >
+            {snap.offline_mode ? <WifiOff className="w-3 h-3" /> : <Wifi className="w-3 h-3" />}
+            {snap.offline_mode ? "Offline" : "Online AI GM"}
+          </button>
+        </div>
+
+        {/* Compact RPG HUD */}
+        <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+          <div className="flex-1 flex items-center gap-2">
+            <span className="text-[#FFB4AB] font-bold">HP</span>
+            <div className="flex-1 h-2 rounded-full bg-[#2E2923] overflow-hidden">
+              <div className="h-full bg-[#C85A32]" style={{ width: `${hpPct}%` }} />
+            </div>
+            <span>
+              {snap.character.hp}/{snap.character.max_hp}
+            </span>
+          </div>
+          <span className="flex items-center gap-1 text-[#AFCBFF]">
+            <Shield className="w-3.5 h-3.5" /> {snap.ac}
+          </span>
+          <span className="flex items-center gap-1 text-[#F2C36B]">
+            <Coins className="w-3.5 h-3.5" /> {snap.character.gold}g
+          </span>
+        </div>
+      </header>
+
+      {/* Pinned Combat Enemy Bar */}
+      {snap.active_combat && (
+        <div className="bg-[#93000A]/30 border-b border-[#FFB4AB]/40 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <div className="font-bold text-[#FFDAD6] truncate">{snap.active_combat.enemy_name}</div>
+          <div className="font-mono tabular-nums text-[#FFB4AB] shrink-0">
+            HP {snap.active_combat.enemy_hp}/{snap.active_combat.enemy_max_hp} · AC{" "}
+            {snap.active_combat.enemy_ac}
+          </div>
+        </div>
+      )}
+
+      {/* Scrollable Narrative Feed */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Scene Art Banner */}
+        <div className="rounded-xl overflow-hidden bg-[#1F1B15] border border-[#4E4637]/70 relative">
+          {sceneArtUrl ? (
+            <img src={sceneArtUrl} alt={snap.current_scene.title} className="w-full h-36 object-cover" />
+          ) : (
+            <div className="h-24 flex flex-col items-center justify-center bg-gradient-to-b from-[#231F19] to-[#110E08] px-4 text-center">
+              <span className="font-serif text-sm font-bold text-[#F2C36B]">
+                {snap.current_scene.title}
+              </span>
+              <span className="text-[11px] text-[#9B8F7E] mt-0.5">Scene artwork on demand</span>
+            </div>
+          )}
+          <button
+            disabled={busy}
+            onClick={onGenerateArt}
+            className="absolute bottom-2 right-2 flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#110E08]/85 border border-[#F2C36B]/60 text-[11px] font-bold text-[#F2C36B]"
+          >
+            <Sparkles className="w-3 h-3" />
+            Generate Art
+          </button>
+        </div>
+
+        {/* Turn History */}
+        {snap.recent_logs.slice(-4).map((log) => (
+          <div key={log.id} className="space-y-2.5">
+            {log.dice_rolls.map((r, i) => (
+              <div
+                key={i}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-xs tabular-nums border ${
+                  r.success === false
+                    ? "bg-[#93000A]/25 border-[#FFB4AB]/50 text-[#FFB4AB]"
+                    : "bg-[#052E16]/40 border-[#6EE7B7]/40 text-[#6EE7B7]"
+                }`}
+              >
+                <Dices className="w-3.5 h-3.5" />
+                {r.label}: {r.total}
+                {r.target_dc !== null ? ` vs DC ${r.target_dc}` : ""}
+                {r.success !== null ? (r.success ? " — Success" : " — Failed") : ""}
+              </div>
+            ))}
+            <p className="font-serif text-[15px] leading-[1.68] text-[#EAE1D7] whitespace-pre-line">
+              {log.narration}
+            </p>
+            {log.npc_dialogue.map((d, i) => (
+              <div
+                key={i}
+                className="rounded-lg bg-[#231F19] border-l-2 border-[#F2C36B] px-3 py-2 space-y-0.5"
+              >
+                <div className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</div>
+                <div className="font-serif text-sm italic text-[#EAE1D7]">"{d.line}"</div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
+      {/* Bottom Action Dock */}
+      <div className="bg-[#110E08] border-t border-[#4E4637]/60 p-3 space-y-2">
+        {snap.active_combat ? (
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              disabled={busy}
+              onClick={() => onCombatAction("attack")}
+              className="py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-xs"
+            >
+              Attack
+            </button>
+            <button
+              disabled={busy || !snap.inventory.some((e) => e.item_id === "health_potion")}
+              onClick={() => onCombatAction("use_item", "health_potion")}
+              className="py-2.5 rounded-lg bg-[#231F19] border border-[#6EE7B7]/50 text-[#6EE7B7] font-bold text-xs disabled:opacity-40"
+            >
+              Use Potion
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => onCombatAction("flee")}
+              className="py-2.5 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#D2C5B2] font-bold text-xs"
+            >
+              Flee
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {snap.available_choices.map((c) => (
+              <button
+                key={c.id}
+                disabled={busy || !c.enabled}
+                onClick={() => onChoose(c.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium border flex items-center justify-between gap-2 transition ${
+                  !c.enabled
+                    ? "bg-[#1A1610] border-[#4E4637]/30 text-[#9B8F7E]/50 cursor-not-allowed"
+                    : c.has_condition
+                      ? "bg-[#231F19] border-[#F2C36B]/80 text-[#F2C36B]"
+                      : "bg-[#231F19] border-[#4E4637] text-[#EAE1D7] hover:border-[#F2C36B]"
+                }`}
+              >
+                <span className="truncate">{c.label}</span>
+                {c.check_stat && c.check_dc !== null && (
+                  <span className="shrink-0 font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399]">
+                    {c.check_stat} {c.check_dc}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!snap.offline_mode && !snap.active_combat && (
+          <form
+            className="flex items-center gap-2 pt-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!freeText.trim()) return;
+              onFreeText(freeText.trim());
+              setFreeText("");
+            }}
+          >
+            <input
+              value={freeText}
+              onChange={(e) => setFreeText(e.target.value)}
+              placeholder="Describe your action (AI GM)..."
+              className="flex-1 px-3 py-2 rounded-lg bg-[#1F1B15] border border-[#4E4637] text-xs text-[#EAE1D7] focus:border-[#F2C36B] outline-none"
+            />
+            <button
+              type="submit"
+              disabled={busy || !freeText.trim()}
+              className="p-2 rounded-lg bg-[#F2C36B] text-[#412D00] disabled:opacity-40"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CharacterView({
+  snap,
+  module,
+  onEquip,
+  onUnequip,
+  onUseItem,
+}: {
+  snap: GameStateSnapshot;
+  module: StoryModule;
+  onEquip: (itemId: string) => void;
+  onUnequip: (slot: EquipmentSlot) => void;
+  onUseItem: (itemId: string) => void;
+}) {
+  const [tab, setTab] = useState<"equip" | "inv">("equip");
+  const [catFilter, setCatFilter] = useState<"all" | ItemCategory>("all");
+  const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .resolveModuleAsset(snap.module_id, `portraits/${snap.character.background_id}`)
+      .then((p) => {
+        if (!cancelled && p) setPortraitUrl(convertFileSrc(p));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [snap.module_id, snap.character.background_id]);
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex items-center gap-3">
+        {portraitUrl && (
+          <img
+            src={portraitUrl}
+            alt={snap.character.name}
+            className="w-14 h-14 rounded-lg object-cover border border-[#F2C36B]/70 shrink-0"
+          />
+        )}
+        <div className="flex-1 min-w-0">
+          <h1 className="font-serif text-xl font-bold text-[#F2C36B] truncate">
+            {snap.character.name}
+          </h1>
+          <p className="text-xs text-[#9B8F7E]">{snap.character.background_name}</p>
+        </div>
+        <div className="font-mono text-xs text-right tabular-nums text-[#D2C5B2] shrink-0">
+          <div>AC {snap.ac}</div>
+          <div className="text-[#F2C36B]">{snap.character.gold}g</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08] border border-[#4E4637]/60">
+        <button
+          onClick={() => setTab("equip")}
+          className={`py-2 rounded-md text-xs font-bold ${
+            tab === "equip" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Equipment & Stats
+        </button>
+        <button
+          onClick={() => setTab("inv")}
+          className={`py-2 rounded-md text-xs font-bold ${
+            tab === "inv" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Inventory ({snap.inventory_used}/{snap.inventory_capacity})
+        </button>
+      </div>
+
+      {tab === "equip" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            {SLOT_LABELS.map(({ key, label }) => {
+              const itemId = snap.equipment[key];
+              const item = itemId ? module.items[itemId] : undefined;
+              return (
+                <button
+                  key={key}
+                  onClick={() => itemId && onUnequip(key)}
+                  className={`rounded-lg p-2.5 text-left bg-[#1F1B15] border ${
+                    item ? RARITY_BORDER[item.rarity] : "border-[#4E4637]/40"
+                  }`}
+                >
+                  <div className="text-[11px] uppercase tracking-wider text-[#9B8F7E] font-bold">
+                    {label}
+                  </div>
+                  <div className="text-xs font-bold text-[#EAE1D7] truncate mt-0.5">
+                    {item ? item.name : "Empty"}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {(["STR", "DEX", "CON", "INT", "WIS", "CHA"] as StatKind[]).map((stat) => {
+              const bonus = snap.equip_bonuses[stat] ?? 0;
+              return (
+                <div
+                  key={stat}
+                  className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 p-2.5 text-center"
+                >
+                  <div className="text-[11px] text-[#9B8F7E] font-bold">{stat}</div>
+                  <div className="font-mono text-sm font-bold text-[#EAE1D7] tabular-nums">
+                    {snap.effective_stats[stat]}{" "}
+                    <span className="text-[#F2C36B]">({statMod(snap.effective_stats[stat])})</span>
+                  </div>
+                  {bonus > 0 && (
+                    <div className="font-mono text-[10px] text-[#6EE7B7]">+{bonus} gear</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {(["all", "weapon", "armor", "consumable", "quest"] as const).map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setCatFilter(cat)}
+                className={`px-2.5 py-1 rounded-full text-xs font-bold capitalize border shrink-0 ${
+                  catFilter === cat
+                    ? "bg-[#2E2923] border-[#F2C36B] text-[#F2C36B]"
+                    : "bg-[#1F1B15] border-[#4E4637] text-[#9B8F7E]"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            {snap.inventory
+              .map((entry) => ({ entry, def: module.items[entry.item_id] }))
+              .filter((x) => x.def && (catFilter === "all" || x.def.category === catFilter))
+              .map(({ entry, def }, idx) => (
+                <div
+                  key={`${entry.item_id}-${idx}`}
+                  className={`rounded-xl bg-[#1F1B15] border p-3 space-y-1.5 ${
+                    RARITY_BORDER[def.rarity]
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-[#EAE1D7]">
+                      {def.name}
+                      {entry.quantity > 1 ? ` ×${entry.quantity}` : ""}
+                    </span>
+                    <span className="text-[11px] capitalize text-[#9B8F7E]">{def.category}</span>
+                  </div>
+                  <p className="text-xs text-[#D2C5B2]">{def.description}</p>
+                  <div className="flex gap-2 pt-1">
+                    {def.slot && (
+                      <button
+                        onClick={() => onEquip(def.id)}
+                        className="px-3 py-1 rounded bg-[#F2C36B] text-[#412D00] text-xs font-bold"
+                      >
+                        Equip
+                      </button>
+                    )}
+                    {def.category === "consumable" && (
+                      <button
+                        onClick={() => onUseItem(def.id)}
+                        className="px-3 py-1 rounded bg-[#6EE7B7] text-[#052E16] text-xs font-bold"
+                      >
+                        Use
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryModule }) {
+  const npcs = Object.values(module.npcs);
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="font-serif text-xl font-bold text-[#F2C36B]">Chronicle Journal</h1>
+        <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#2E2923] text-[#DCC399] font-bold">
+          {snap.current_scene.chapter || "Active"}
+        </span>
+      </div>
+
+      <section className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
+          Discovered Flags & Factions
+        </h2>
+        {snap.visible_flags.map((f) => (
+          <div
+            key={f.id}
+            className="rounded-lg bg-[#1F1B15] border border-[#4E4637]/70 px-3 py-2.5 flex items-center justify-between"
+          >
+            <span className="text-sm text-[#EAE1D7]">{f.label}</span>
+            <span className="font-mono text-xs font-bold text-[#F2C36B]">
+              {String(f.value.value)}
+            </span>
+          </div>
+        ))}
+        {snap.hidden_flag_count > 0 && (
+          <div className="rounded-lg bg-[#110E08] border border-dashed border-[#4E4637] px-3 py-2 flex items-center gap-2 text-xs text-[#9B8F7E]">
+            <Lock className="w-3.5 h-3.5" />
+            {snap.hidden_flag_count} Hidden Flag{snap.hidden_flag_count === 1 ? "" : "s"}{" "}
+            Undiscovered
+          </div>
+        )}
+      </section>
+
+      {npcs.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
+            Encountered NPCs
+          </h2>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {npcs.map((n) => (
+              <div
+                key={n.id}
+                className="shrink-0 w-44 rounded-lg bg-[#1F1B15] border border-[#4E4637] p-2.5"
+              >
+                <div className="font-serif text-sm font-bold text-[#EAE1D7] truncate">{n.name}</div>
+                <div className="text-[11px] text-[#F2C36B]">{n.initial_disposition}</div>
+                <div className="text-[11px] text-[#9B8F7E] truncate">{n.role}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">Turn History</h2>
+        {snap.recent_logs
+          .slice()
+          .reverse()
+          .map((log) => (
+            <div key={log.id} className="rounded-lg bg-[#1F1B15] border border-[#4E4637]/50 p-3">
+              <div className="flex items-center justify-between text-[11px] text-[#9B8F7E] mb-1">
+                <span className="font-bold text-[#DCC399]">Turn {log.turn_number}</span>
+                <span>{log.player_action}</span>
+              </div>
+              <p className="text-xs text-[#D2C5B2] line-clamp-2">{log.narration}</p>
+            </div>
+          ))}
+      </section>
+    </div>
+  );
+}
+
+function SettingsView({
+  config,
+  cacheBytes,
+  onBack,
+  onSave,
+  onTestConnection,
+  onClearCache,
+}: {
+  config: AppConfig;
+  cacheBytes: number;
+  onBack: () => void;
+  onSave: (cfg: AppConfig) => void;
+  onTestConnection: (cfg: AppConfig) => void;
+  onClearCache: () => void;
+}) {
+  const [draft, setDraft] = useState<AppConfig>(config);
+  const safetyOptions: { value: SafetyThreshold; label: string }[] = [
+    { value: "BlockMediumAndAbove", label: "Medium" },
+    { value: "BlockOnlyHigh", label: "Relaxed" },
+    { value: "BlockNone", label: "Off" },
+  ];
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <header className="flex items-center gap-3">
+        <button
+          onClick={onBack}
+          className="p-2 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#EAE1D7]"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+        <h1 className="font-serif text-xl font-bold text-[#F2C36B]">Settings</h1>
+      </header>
+
+      {/* Text AI Game Master (BYOK) */}
+      <div className="rounded-xl bg-[#1F1B15] border border-[#4E4637] p-4 space-y-3">
+        <h2 className="font-serif text-sm font-bold text-[#F2C36B]">Text AI Game Master (BYOK)</h2>
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08]">
+          <button
+            onClick={() => setDraft({ ...draft, llm_provider: "gemini" })}
+            className={`py-1.5 rounded text-xs font-bold ${
+              draft.llm_provider === "gemini" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+            }`}
+          >
+            Gemini API
+          </button>
+          <button
+            onClick={() => setDraft({ ...draft, llm_provider: "open_ai_compatible" })}
+            className={`py-1.5 rounded text-xs font-bold ${
+              draft.llm_provider === "open_ai_compatible"
+                ? "bg-[#2E2923] text-[#F2C36B]"
+                : "text-[#9B8F7E]"
+            }`}
+          >
+            OpenAI-Compatible
+          </button>
+        </div>
+
+        {draft.llm_provider === "gemini" ? (
+          <>
+            <input
+              type="password"
+              value={draft.gemini_api_key}
+              onChange={(e) => setDraft({ ...draft, gemini_api_key: e.target.value })}
+              placeholder="Gemini API Key"
+              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
+            />
+            <input
+              value={draft.gemini_model}
+              onChange={(e) => setDraft({ ...draft, gemini_model: e.target.value })}
+              placeholder="gemini-2.5-flash"
+              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
+            />
+          </>
+        ) : (
+          <>
+            <input
+              value={draft.openai_base_url}
+              onChange={(e) => setDraft({ ...draft, openai_base_url: e.target.value })}
+              placeholder="https://openrouter.ai/api/v1"
+              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
+            />
+            <input
+              type="password"
+              value={draft.openai_api_key}
+              onChange={(e) => setDraft({ ...draft, openai_api_key: e.target.value })}
+              placeholder="API Key"
+              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
+            />
+            <input
+              value={draft.openai_model}
+              onChange={(e) => setDraft({ ...draft, openai_model: e.target.value })}
+              placeholder="Model name"
+              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
+            />
+          </>
+        )}
+
+        {/* SAPA-aligned Safety Filter Level */}
+        <div className="space-y-1.5 pt-1">
+          <div className="text-xs font-bold text-[#D2C5B2]">Safety Filter Level</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {safetyOptions.map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => setDraft({ ...draft, safety_threshold: opt.value })}
+                className={`py-1.5 rounded-lg text-xs font-bold border ${
+                  draft.safety_threshold === opt.value
+                    ? "bg-[#2E2923] border-[#F2C36B] text-[#F2C36B]"
+                    : "bg-[#110E08] border-[#4E4637] text-[#9B8F7E]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-[#9B8F7E]">
+            Applies to Gemini harm categories for dark-fantasy combat & dialogue.
+          </p>
+        </div>
+
+        <button
+          onClick={() => onTestConnection(draft)}
+          className="w-full py-2 rounded-lg bg-[#231F19] border border-[#F2C36B]/60 text-xs font-bold text-[#F2C36B]"
+        >
+          Test Connection
+        </button>
+      </div>
+
+      {/* Cloudflare Workers AI */}
+      <div className="rounded-xl bg-[#1F1B15] border border-[#4E4637] p-4 space-y-3">
+        <h2 className="font-serif text-sm font-bold text-[#F2C36B]">
+          Image Generator (Cloudflare Workers AI)
+        </h2>
+        <input
+          value={draft.cloudflare_account_id}
+          onChange={(e) => setDraft({ ...draft, cloudflare_account_id: e.target.value })}
+          placeholder="Cloudflare Account ID"
+          className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
+        />
+        <input
+          type="password"
+          value={draft.cloudflare_api_token}
+          onChange={(e) => setDraft({ ...draft, cloudflare_api_token: e.target.value })}
+          placeholder="Cloudflare API Token"
+          className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
+        />
+        <div className="text-[11px] font-mono text-[#9B8F7E]">
+          Chain: flux-2-klein-9b → lucid-origin → flux-1-schnell
+        </div>
+        <button
+          onClick={onClearCache}
+          className="w-full py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-bold text-[#D2C5B2]"
+        >
+          Clear Image Cache ({(cacheBytes / (1024 * 1024)).toFixed(1)} MB)
+        </button>
+      </div>
+
+      {/* Gameplay Defaults */}
+      <div className="rounded-xl bg-[#1F1B15] border border-[#4E4637] p-4 space-y-3">
+        <label className="flex items-center justify-between text-xs font-bold text-[#EAE1D7]">
+          <span>Offline Mode by Default</span>
+          <input
+            type="checkbox"
+            checked={draft.offline_mode_default}
+            onChange={(e) => setDraft({ ...draft, offline_mode_default: e.target.checked })}
+            className="accent-[#F2C36B]"
+          />
+        </label>
+      </div>
+
+      <button
+        onClick={() => onSave(draft)}
+        className="w-full py-3 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
+      >
+        Save Settings
+      </button>
+    </div>
+  );
+}
+
+function GeminiGuideModal({
+  onClose,
+  onCopy,
+}: {
+  onClose: () => void;
+  onCopy: (msg: string) => void;
+}) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copyText = async (label: string, text: string) => {
+    await navigator.clipboard?.writeText(text);
+    setCopied(label);
+    onCopy(`${label} copied for Gemini App!`);
+    setTimeout(() => setCopied(null), 1800);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center">
+      <div className="w-full max-w-[430px] max-h-[88vh] overflow-y-auto rounded-t-2xl bg-[#1F1B15] border-t border-[#F2C36B]/60 p-4 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-serif text-lg font-bold text-[#F2C36B]">Gemini Authoring Guide</h2>
+            <p className="text-xs text-[#9B8F7E]">Generate modular .zip story packs</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-full bg-[#2E2923] text-[#EAE1D7]"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-[#110E08] border border-[#4E4637] p-3 space-y-2">
+          <div className="font-bold text-sm text-[#EAE1D7]">Prompt 1: Core Story Files</div>
+          <p className="text-xs text-[#9B8F7E]">
+            Generates manifest.md, world.md, backgrounds.md, npcs.md, items.md, and flags.md.
+          </p>
+          <button
+            onClick={() => copyText("Prompt 1", GEMINI_PROMPT_1)}
+            className="w-full py-2 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-xs flex items-center justify-center gap-1.5"
+          >
+            {copied === "Prompt 1" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            Copy Prompt 1
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-[#110E08] border border-[#4E4637] p-3 space-y-2">
+          <div className="font-bold text-sm text-[#EAE1D7]">Prompt 2: Modular Chapters</div>
+          <p className="text-xs text-[#9B8F7E]">
+            Generates chapters/01_prologue.md with choices, DC checks, combat, and flags.
+          </p>
+          <button
+            onClick={() => copyText("Prompt 2", GEMINI_PROMPT_2)}
+            className="w-full py-2 rounded-lg bg-[#231F19] border border-[#F2C36B]/70 text-[#F2C36B] font-bold text-xs flex items-center justify-center gap-1.5"
+          >
+            {copied === "Prompt 2" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            Copy Prompt 2
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-[#110E08] border border-[#4E4637] p-3 space-y-1.5">
+          <div className="font-bold text-sm text-[#EAE1D7]">ZIP Structure Checklist</div>
+          <pre className="font-mono text-[11px] text-[#DCC399] leading-relaxed whitespace-pre">
+            {ZIP_CHECKLIST_TREE}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}

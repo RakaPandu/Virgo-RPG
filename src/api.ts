@@ -1,0 +1,54 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AppConfig,
+  EquipmentSlot,
+  GameStateSnapshot,
+  ImportResult,
+  ModuleSummary,
+  SaveSummary,
+  StoryModule,
+} from "./types";
+
+export const api = {
+  listModules: () => invoke<ModuleSummary[]>("list_modules"),
+  getModule: (moduleId: string) => invoke<StoryModule>("get_module", { moduleId }),
+  importZipModule: (path: string) => invoke<ImportResult>("import_zip_module", { path }),
+  listSaves: (moduleId: string) => invoke<SaveSummary[]>("list_saves", { moduleId }),
+  startNewGame: (
+    moduleId: string,
+    backgroundId: string,
+    characterName: string,
+    slotName: string,
+  ) =>
+    invoke<GameStateSnapshot>("start_new_game", {
+      moduleId,
+      backgroundId,
+      characterName,
+      slotName,
+    }),
+  loadGame: (saveId: string) => invoke<GameStateSnapshot>("load_game", { saveId }),
+  deleteSave: (saveId: string) => invoke<void>("delete_save", { saveId }),
+  chooseOption: (saveId: string, choiceId: string) =>
+    invoke<GameStateSnapshot>("choose_option", { saveId, choiceId }),
+  submitFreeText: (saveId: string, actionText: string) =>
+    invoke<GameStateSnapshot>("submit_free_text", { saveId, actionText }),
+  combatAction: (saveId: string, action: "attack" | "flee" | "use_item", itemId?: string) =>
+    invoke<GameStateSnapshot>("combat_action", { saveId, action, itemId: itemId ?? null }),
+  equipItem: (saveId: string, itemId: string) =>
+    invoke<GameStateSnapshot>("equip_item", { saveId, itemId }),
+  unequipSlot: (saveId: string, slot: EquipmentSlot) =>
+    invoke<GameStateSnapshot>("unequip_slot", { saveId, slot }),
+  useItem: (saveId: string, itemId: string) =>
+    invoke<GameStateSnapshot>("use_item", { saveId, itemId }),
+  setOfflineMode: (saveId: string, offline: boolean) =>
+    invoke<GameStateSnapshot>("set_offline_mode", { saveId, offline }),
+  getConfig: () => invoke<AppConfig>("get_config"),
+  saveConfig: (config: AppConfig) => invoke<void>("save_config", { config }),
+  testLlmConnection: () => invoke<string>("test_llm_connection"),
+  resolveModuleAsset: (moduleId: string, relStem: string) =>
+    invoke<string | null>("resolve_module_asset", { moduleId, relStem }),
+  generateSceneArt: (moduleId: string, prompt: string) =>
+    invoke<string>("generate_scene_art", { moduleId, prompt }),
+  getImageCacheSize: () => invoke<number>("get_image_cache_size"),
+  clearImageCache: () => invoke<void>("clear_image_cache"),
+};

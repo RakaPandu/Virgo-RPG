@@ -1,0 +1,336 @@
+use std::path::Path;
+use tauri::{Manager, State};
+use tokio::sync::Mutex;
+use virgo_core::cloudflare::{dir_size_bytes, CloudflareImageClient};
+use virgo_core::models::{
+    AppConfig, EquipmentSlot, GameStateSnapshot, ModuleSummary, SaveSummary, StoryModule,
+};
+use virgo_core::{ImportResult, VirgoEngine};
+
+struct AppState {
+    engine: Mutex<VirgoEngine>,
+    img_client: CloudflareImageClient,
+}
+
+fn map_err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+async fn list_modules(state: State<'_, AppState>) -> Result<Vec<ModuleSummary>, String> {
+    state.engine.lock().await.list_modules().map_err(map_err)
+}
+
+#[tauri::command]
+async fn get_module(
+    state: State<'_, AppState>,
+    module_id: String,
+) -> Result<StoryModule, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .get_module(&module_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn import_zip_module(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<ImportResult, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .import_zip(Path::new(&path))
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_saves(
+    state: State<'_, AppState>,
+    module_id: String,
+) -> Result<Vec<SaveSummary>, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .list_saves(&module_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn start_new_game(
+    state: State<'_, AppState>,
+    module_id: String,
+    background_id: String,
+    character_name: String,
+    slot_name: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .start_new_game(&module_id, &background_id, &character_name, &slot_name)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn load_game(
+    state: State<'_, AppState>,
+    save_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state.engine.lock().await.load_game(&save_id).map_err(map_err)
+}
+
+#[tauri::command]
+async fn delete_save(state: State<'_, AppState>, save_id: String) -> Result<(), String> {
+    state
+        .engine
+        .lock()
+        .await
+        .db
+        .delete_save(&save_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn choose_option(
+    state: State<'_, AppState>,
+    save_id: String,
+    choice_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .choose_option(&save_id, &choice_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn submit_free_text(
+    state: State<'_, AppState>,
+    save_id: String,
+    action_text: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .submit_free_text(&save_id, &action_text)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn combat_action(
+    state: State<'_, AppState>,
+    save_id: String,
+    action: String,
+    item_id: Option<String>,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .combat_action(&save_id, &action, item_id.as_deref())
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn equip_item(
+    state: State<'_, AppState>,
+    save_id: String,
+    item_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .equip(&save_id, &item_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn unequip_slot(
+    state: State<'_, AppState>,
+    save_id: String,
+    slot: EquipmentSlot,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .unequip(&save_id, slot)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn use_item(
+    state: State<'_, AppState>,
+    save_id: String,
+    item_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .use_item(&save_id, &item_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn set_offline_mode(
+    state: State<'_, AppState>,
+    save_id: String,
+    offline: bool,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .set_offline_mode(&save_id, offline)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    state.engine.lock().await.get_config().map_err(map_err)
+}
+
+#[tauri::command]
+async fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<(), String> {
+    state
+        .engine
+        .lock()
+        .await
+        .save_config(&config)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn test_llm_connection(state: State<'_, AppState>) -> Result<String, String> {
+    let eng = state.engine.lock().await;
+    let cfg = eng.get_config().map_err(map_err)?;
+    eng.ai_client.test_connection(&cfg).await.map_err(map_err)
+}
+
+#[tauri::command]
+async fn resolve_module_asset(
+    state: State<'_, AppState>,
+    module_id: String,
+    rel_stem: String,
+) -> Result<Option<String>, String> {
+    let module_path = state
+        .engine
+        .lock()
+        .await
+        .db
+        .get_module_path(&module_id)
+        .map_err(map_err)?;
+    let base = Path::new(&module_path).join("assets");
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        let candidate = base.join(format!("{rel_stem}.{ext}"));
+        if candidate.is_file() {
+            return Ok(Some(candidate.to_string_lossy().to_string()));
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+async fn generate_scene_art(
+    state: State<'_, AppState>,
+    module_id: String,
+    prompt: String,
+) -> Result<String, String> {
+    let (cfg, cache_dir) = {
+        let eng = state.engine.lock().await;
+        (eng.get_config().map_err(map_err)?, eng.cache_dir.clone())
+    };
+    let path = state
+        .img_client
+        .generate_and_cache(
+            &cfg.cloudflare_account_id,
+            &cfg.cloudflare_api_token,
+            &cfg.cloudflare_model,
+            &prompt,
+            &cache_dir,
+            &module_id,
+        )
+        .await
+        .map_err(map_err)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn get_image_cache_size(state: State<'_, AppState>) -> Result<u64, String> {
+    let cache_dir = state.engine.lock().await.cache_dir.clone();
+    Ok(dir_size_bytes(&cache_dir))
+}
+
+#[tauri::command]
+async fn clear_image_cache(state: State<'_, AppState>) -> Result<(), String> {
+    let cache_dir = state.engine.lock().await.cache_dir.clone();
+    if cache_dir.exists() {
+        std::fs::remove_dir_all(&cache_dir).map_err(map_err)?;
+        std::fs::create_dir_all(&cache_dir).map_err(map_err)?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("failed to resolve app_data_dir");
+            let mut engine = VirgoEngine::new(&data_dir).expect("failed to init VirgoEngine");
+
+            // Seed bundled starter campaign on first launch if Library is empty.
+            if engine.list_modules().map(|m| m.is_empty()).unwrap_or(true) {
+                if let Ok(res_dir) = app.path().resource_dir() {
+                    let starter = res_dir.join("starter-campaigns").join("ashfall-citadel");
+                    if starter.join("manifest.md").exists() {
+                        let _ = engine.import_dir(&starter);
+                    }
+                }
+            }
+
+            app.manage(AppState {
+                engine: Mutex::new(engine),
+                img_client: CloudflareImageClient::new(),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_modules,
+            get_module,
+            import_zip_module,
+            list_saves,
+            start_new_game,
+            load_game,
+            delete_save,
+            choose_option,
+            submit_free_text,
+            combat_action,
+            equip_item,
+            unequip_slot,
+            use_item,
+            set_offline_mode,
+            get_config,
+            save_config,
+            test_llm_connection,
+            resolve_module_asset,
+            generate_scene_art,
+            get_image_cache_size,
+            clear_image_cache,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Virgo");
+}
