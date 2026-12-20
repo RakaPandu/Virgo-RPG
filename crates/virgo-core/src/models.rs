@@ -516,6 +516,8 @@ pub struct CombatState {
 pub struct NpcDialogueLine {
     pub speaker: String,
     pub line: String,
+    #[serde(default)]
+    pub emotion: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -650,6 +652,8 @@ pub struct GameStateSnapshot {
     pub turn_number: u32,
     pub target_turns: u32,
     pub ending_reached: Option<EndingSummary>,
+    #[serde(default)]
+    pub has_checkpoint: bool,
     pub active_combat: Option<CombatState>,
     pub last_dice_rolls: Vec<DiceRollResult>,
     pub recent_logs: Vec<TurnLogEntry>,

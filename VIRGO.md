@@ -110,6 +110,15 @@ Use `tier: "main"` for story-critical characters (they receive **original custom
 ```
 **Portrait Policy for Gemini App:**
 - **Main NPCs (`tier: "main"`):** Always write a specific `portrait_prompt` and save/generate an original portrait at `assets/npcs/<npc_id>.jpg`.
+- **Original Female Main NPCs — 7-Expression Set:** For story-critical female original NPCs, generate **7 consistent expression portraits** keeping the exact same face, hairstyle, outfit, lighting, and framing, saved as:
+  - `assets/npcs/<npc_id>_neutral.jpg`
+  - `assets/npcs/<npc_id>_happy.jpg`
+  - `assets/npcs/<npc_id>_angry.jpg`
+  - `assets/npcs/<npc_id>_sad.jpg`
+  - `assets/npcs/<npc_id>_surprised.jpg`
+  - `assets/npcs/<npc_id>_blushing.jpg`
+  - `assets/npcs/<npc_id>_smug.jpg`
+  *(Virgo's AI GM automatically switches the portrait expression each turn based on `npc_dialogue[].emotion`, falling back to `neutral` / `<npc_id>.jpg` if any expression file is omitted.)*
 - **Minor / Unnamed NPCs (`tier: "minor"` or background crowd, guards, citizens, unknown nobles):** Never request or invent distinctive facial portraits; mark `tier: "minor"` and assign a `stock_portrait` archetype (`guard`, `citizen`, `noble`, `merchant`, `bandit`, `default`).
 
 ### 3.5 `items.md`

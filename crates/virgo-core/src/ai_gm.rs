@@ -199,9 +199,10 @@ impl AiGmClient {
              - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point.\n\
              - ALWAYS generate 3 to 4 contextual `choices` matching what JUST happened in your narration (mix of narrative, stat checks with `check_stat`/`check_dc`, combat/skill moves, or item use).\n\
              - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending` with `{{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}}`.\n\
+             - ALWAYS include an `emotion` field (`neutral`, `happy`, `angry`, `sad`, `surprised`, `blushing`, or `smug`) on every `npc_dialogue` line reflecting the NPC's reaction to what just happened.\n\
              - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls and state mutations.\n\
              - Return ONLY valid JSON matching:\n\
-               {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\"}}],\
+               {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\",\"emotion\":\"neutral|happy|angry|sad|surprised|blushing|smug\"}}],\
                  \"choices\":[{{\"id\":\"c1\",\"label\":\"...\",\"kind\":\"narrative|check|combat|item|ending\",\"check_stat\":null or \"STR|DEX|CON|INT|WIS|CHA\",\"check_dc\":null or 12,\"is_ending\":false}}],\
                  \"ending\":null or {{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}},\
                  \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":12,\"reason\":\"...\"}},\

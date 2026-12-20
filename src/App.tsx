@@ -449,6 +449,69 @@ export default function App() {
         </div>
       )}
 
+      {/* HP 0 Defeat / Recovery Modal */}
+      {snap && snap.character.hp <= 0 && screen === "play" && (
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5">
+          <div className="w-full max-w-sm rounded-2xl bg-[#1F1B15] border-2 border-[#FFB4AB]/70 p-5 space-y-4">
+            <div className="text-center space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-[#FFB4AB]">
+                Defeated · 0 HP
+              </div>
+              <h2 className="font-serif text-xl font-bold text-[#EAE1D7]">
+                You Have Fallen
+              </h2>
+              <p className="text-xs text-[#D2C5B2]">
+                Your chronicle doesn&apos;t have to end here. Choose how to continue:
+              </p>
+            </div>
+            <div className="space-y-2">
+              {snap.has_checkpoint && (
+                <button
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      applySnapshot(await api.reloadCheckpoint(snap.save_id));
+                      notify("Restored from last checkpoint.");
+                    } catch (e) {
+                      notify(String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
+                >
+                  Reload Last Checkpoint
+                </button>
+              )}
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    applySnapshot(await api.surviveWithPrice(snap.save_id));
+                    notify("Survived with 50% HP (-20% Gold).");
+                  } catch (e) {
+                    notify(String(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="w-full py-2.5 rounded-lg bg-[#231F19] border border-[#FFB4AB]/60 text-[#FFDAD6] font-bold text-sm"
+              >
+                Survive with a Price (50% HP, -20% Gold)
+              </button>
+              <button
+                onClick={() => setScreen("library")}
+                className="w-full py-2 rounded-lg text-xs font-bold text-[#9B8F7E]"
+              >
+                Return to Library
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Epilogue / Ending Card Modal */}
       {snap?.ending_reached && screen === "play" && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5">
@@ -869,6 +932,7 @@ function PlayView({
 
   useEffect(() => {
     if (!module) return;
+    const emotions = ["neutral", "happy", "angry", "sad", "surprised", "blushing", "smug"];
     Object.values(module.npcs).forEach((npc) => {
       api
         .resolveModuleAsset(snap.module_id, `npcs/${npc.id}`)
@@ -876,17 +940,34 @@ function PlayView({
           if (p) setNpcPortraits((prev) => ({ ...prev, [npc.id]: convertFileSrc(p) }));
         })
         .catch(() => {});
+      emotions.forEach((em) => {
+        api
+          .resolveModuleAsset(snap.module_id, `npcs/${npc.id}_${em}`)
+          .then((p) => {
+            if (p) setNpcPortraits((prev) => ({ ...prev, [`${npc.id}_${em}`]: convertFileSrc(p) }));
+          })
+          .catch(() => {});
+      });
     });
   }, [snap.module_id, module]);
 
-  const findNpcPortrait = (speaker: string): { url: string | null; stockTag: string } => {
+  const findNpcPortrait = (
+    speaker: string,
+    emotion?: string | null,
+  ): { url: string | null; stockTag: string } => {
     const lower = speaker.toLowerCase();
+    const em = emotion?.toLowerCase().trim();
     if (module) {
       const match = Object.values(module.npcs).find(
         (n) => lower.includes(n.name.toLowerCase()) || lower.includes(n.id.toLowerCase()),
       );
-      if (match && npcPortraits[match.id]) {
-        return { url: npcPortraits[match.id], stockTag: "main" };
+      if (match) {
+        const exprUrl = em ? npcPortraits[`${match.id}_${em}`] : undefined;
+        const neutralUrl = npcPortraits[`${match.id}_neutral`];
+        const baseUrl = npcPortraits[match.id];
+        if (exprUrl || neutralUrl || baseUrl) {
+          return { url: exprUrl || neutralUrl || baseUrl, stockTag: "main" };
+        }
       }
     }
     if (/guard|watch|soldier|halberd|knight|sentry/.test(lower)) {
@@ -1013,7 +1094,7 @@ function PlayView({
               {log.narration}
             </p>
             {log.npc_dialogue.map((d, i) => {
-              const avatar = findNpcPortrait(d.speaker);
+              const avatar = findNpcPortrait(d.speaker, d.emotion);
               return (
                 <div
                   key={i}
@@ -1023,11 +1104,11 @@ function PlayView({
                     <img
                       src={avatar.url}
                       alt={d.speaker}
-                      className="w-10 h-10 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
+                      className="w-11 h-11 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
                     />
                   ) : (
                     <div
-                      className={`w-10 h-10 rounded-full bg-[#110E08] border flex items-center justify-center font-mono text-[10px] font-bold shrink-0 ${
+                      className={`w-11 h-11 rounded-full bg-[#110E08] border flex items-center justify-center font-mono text-[10px] font-bold shrink-0 ${
                         avatar.stockTag === "GRD" ||
                         avatar.stockTag === "NBL" ||
                         avatar.stockTag === "NPC"
@@ -1039,7 +1120,14 @@ function PlayView({
                     </div>
                   )}
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</span>
+                      {d.emotion && d.emotion !== "neutral" && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399] capitalize">
+                          {d.emotion}
+                        </span>
+                      )}
+                    </div>
                     <div className="font-serif text-sm italic text-[#EAE1D7]">"{d.line}"</div>
                   </div>
                 </div>

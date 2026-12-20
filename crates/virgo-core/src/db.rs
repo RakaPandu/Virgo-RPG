@@ -21,6 +21,7 @@ pub struct StoredSave {
     pub combat: Option<CombatState>,
     pub dynamic_choices: Vec<DynamicChoice>,
     pub ending_reached: Option<EndingSummary>,
+    pub checkpoint_json: Option<String>,
     pub offline_mode: bool,
     pub updated_at: String,
 }
@@ -109,6 +110,9 @@ impl Database {
         let _ = self
             .conn
             .execute("ALTER TABLE saves ADD COLUMN ending_json TEXT", []);
+        let _ = self
+            .conn
+            .execute("ALTER TABLE saves ADD COLUMN checkpoint_json TEXT", []);
         Ok(())
     }
 
@@ -198,8 +202,8 @@ impl Database {
         let now = Utc::now().to_rfc3339();
 
         self.conn.execute(
-            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, offline_mode, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, offline_mode, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(id) DO UPDATE SET
                slot_name = excluded.slot_name,
                character_json = excluded.character_json,
@@ -210,6 +214,7 @@ impl Database {
                combat_json = excluded.combat_json,
                dynamic_choices_json = excluded.dynamic_choices_json,
                ending_json = excluded.ending_json,
+               checkpoint_json = excluded.checkpoint_json,
                offline_mode = excluded.offline_mode,
                updated_at = excluded.updated_at",
             params![
@@ -224,6 +229,7 @@ impl Database {
                 combat_json,
                 dynamic_choices_json,
                 ending_json,
+                save.checkpoint_json,
                 if save.offline_mode { 1 } else { 0 },
                 now
             ],
@@ -235,7 +241,7 @@ impl Database {
         let row = self
             .conn
             .query_row(
-                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, offline_mode, updated_at
+                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, offline_mode, updated_at
                  FROM saves WHERE id = ?1",
                 params![save_id],
                 |r| {
@@ -251,8 +257,9 @@ impl Database {
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, String>(9)?,
                         r.get::<_, Option<String>>(10)?,
-                        r.get::<_, i32>(11)?,
-                        r.get::<_, String>(12)?,
+                        r.get::<_, Option<String>>(11)?,
+                        r.get::<_, i32>(12)?,
+                        r.get::<_, String>(13)?,
                     ))
                 },
             )
@@ -270,8 +277,9 @@ impl Database {
             combat: row.8.map(|s| serde_json::from_str(&s)).transpose()?,
             dynamic_choices: serde_json::from_str(&row.9).unwrap_or_default(),
             ending_reached: row.10.and_then(|s| serde_json::from_str(&s).ok()),
-            offline_mode: row.11 != 0,
-            updated_at: row.12,
+            checkpoint_json: row.11,
+            offline_mode: row.12 != 0,
+            updated_at: row.13,
         })
     }
 

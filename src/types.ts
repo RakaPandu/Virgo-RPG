@@ -155,6 +155,7 @@ export interface CombatState {
 export interface NpcDialogueLine {
   speaker: string;
   line: string;
+  emotion?: string | null;
 }
 
 export interface TurnLogEntry {
@@ -228,6 +229,7 @@ export interface GameStateSnapshot {
   turn_number: number;
   target_turns: number;
   ending_reached: EndingSummary | null;
+  has_checkpoint: boolean;
   active_combat: CombatState | null;
   last_dice_rolls: DiceRollResult[];
   recent_logs: TurnLogEntry[];

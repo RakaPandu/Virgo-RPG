@@ -197,6 +197,32 @@ async fn dismiss_ending(
 }
 
 #[tauri::command]
+async fn reload_checkpoint(
+    state: State<'_, AppState>,
+    save_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .reload_checkpoint(&save_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn survive_with_price(
+    state: State<'_, AppState>,
+    save_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .survive_with_price(&save_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn set_offline_mode(
     state: State<'_, AppState>,
     save_id: String,
@@ -370,6 +396,8 @@ pub fn run() {
             unequip_slot,
             use_item,
             dismiss_ending,
+            reload_checkpoint,
+            survive_with_price,
             set_offline_mode,
             get_config,
             save_config,

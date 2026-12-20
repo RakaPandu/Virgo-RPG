@@ -43,6 +43,10 @@ export const api = {
     invoke<GameStateSnapshot>("use_item", { saveId, itemId }),
   dismissEnding: (saveId: string) =>
     invoke<GameStateSnapshot>("dismiss_ending", { saveId }),
+  reloadCheckpoint: (saveId: string) =>
+    invoke<GameStateSnapshot>("reload_checkpoint", { saveId }),
+  surviveWithPrice: (saveId: string) =>
+    invoke<GameStateSnapshot>("survive_with_price", { saveId }),
   setOfflineMode: (saveId: string, offline: boolean) =>
     invoke<GameStateSnapshot>("set_offline_mode", { saveId, offline }),
   getConfig: () => invoke<AppConfig>("get_config"),

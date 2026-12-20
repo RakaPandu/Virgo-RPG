@@ -247,6 +247,7 @@ impl VirgoEngine {
             combat,
             dynamic_choices: Vec::new(),
             ending_reached: None,
+            checkpoint_json: None,
             offline_mode: config.offline_mode_default,
             updated_at: Utc::now().to_rfc3339(),
         };
@@ -722,6 +723,7 @@ impl VirgoEngine {
                 .map(|d| NpcDialogueLine {
                     speaker: d.speaker,
                     line: d.line,
+                    emotion: d.emotion,
                 })
                 .collect(),
             dice_rolls: dice_rolls.clone(),
@@ -879,6 +881,53 @@ impl VirgoEngine {
         self.build_snapshot(&save, &module, Vec::new())
     }
 
+    pub fn reload_checkpoint(&mut self, save_id: &str) -> Result<GameStateSnapshot, VirgoError> {
+        let mut save = self.db.load_save(save_id)?;
+        let module = self.get_module(&save.module_id)?;
+        let cp_raw = save
+            .checkpoint_json
+            .clone()
+            .ok_or_else(|| VirgoError::RuleViolation("No checkpoint saved yet".to_string()))?;
+        let cp: CheckpointData = serde_json::from_str(&cp_raw)?;
+        save.character = cp.character;
+        save.current_scene_id = cp.current_scene_id;
+        save.flags = cp.flags;
+        save.inventory = cp.inventory;
+        save.equipment = cp.equipment;
+        save.combat = None;
+        self.db.save_game(&save)?;
+        self.build_snapshot(&save, &module, Vec::new())
+    }
+
+    pub fn survive_with_price(&mut self, save_id: &str) -> Result<GameStateSnapshot, VirgoError> {
+        let mut save = self.db.load_save(save_id)?;
+        let module = self.get_module(&save.module_id)?;
+        save.character.hp = (save.character.max_hp / 2).max(1);
+        let gold_loss = save.character.gold / 5;
+        save.character.gold = (save.character.gold - gold_loss).max(0);
+        save.combat = None;
+        self.db.save_game(&save)?;
+
+        let turn_num = self.db.next_turn_number(&save.id)?;
+        let log = TurnLogEntry {
+            id: Uuid::new_v4().to_string(),
+            turn_number: turn_num,
+            scene_id: save.current_scene_id.clone(),
+            player_action: "Survive with a Price".to_string(),
+            narration: format!(
+                "You cling to consciousness as darkness pulls at the edges of your vision. When your breath finally steadies, you are battered but alive (HP {}/{}{}).",
+                save.character.hp,
+                save.character.max_hp,
+                if gold_loss > 0 { format!(", lost {gold_loss}g") } else { String::new() }
+            ),
+            npc_dialogue: Vec::new(),
+            dice_rolls: Vec::new(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        self.db.append_turn_log(&save.id, &log)?;
+        self.build_snapshot(&save, &module, Vec::new())
+    }
+
     pub fn set_offline_mode(
         &mut self,
         save_id: &str,
@@ -911,6 +960,15 @@ impl VirgoEngine {
             .get(next_scene_id)
             .ok_or_else(|| VirgoError::NotFound(format!("Scene '{next_scene_id}' not found")))?;
         if save.current_scene_id != next_scene_id {
+            // Auto-save checkpoint before entering the new scene or combat.
+            let cp = CheckpointData {
+                character: save.character.clone(),
+                current_scene_id: save.current_scene_id.clone(),
+                flags: save.flags.clone(),
+                inventory: save.inventory.clone(),
+                equipment: save.equipment.clone(),
+            };
+            save.checkpoint_json = serde_json::to_string(&cp).ok();
             save.current_scene_id = next_scene_id.to_string();
             notes.extend(apply_effects(
                 &scene.on_enter,
@@ -1007,6 +1065,7 @@ impl VirgoEngine {
             turn_number,
             target_turns: module.manifest.target_turns,
             ending_reached: save.ending_reached.clone(),
+            has_checkpoint: save.checkpoint_json.is_some(),
             active_combat: save.combat.clone(),
             last_dice_rolls,
             recent_logs,
@@ -1015,6 +1074,15 @@ impl VirgoEngine {
             offline_mode: save.offline_mode,
         })
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CheckpointData {
+    character: CharacterState,
+    current_scene_id: String,
+    flags: BTreeMap<String, FlagValue>,
+    inventory: Vec<InventoryEntry>,
+    equipment: BTreeMap<EquipmentSlot, String>,
 }
 
 fn combat_from_def(def: &crate::models::CombatEnemyDef) -> CombatState {
