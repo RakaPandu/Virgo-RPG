@@ -13,6 +13,9 @@ body,
   background-color: #16130d;
   color: #eae1d7;
   font-family: "PT Sans", system-ui, sans-serif;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 .tabular-nums {
