@@ -4,6 +4,7 @@ import type {
   EquipmentSlot,
   GameStateSnapshot,
   ImportResult,
+  ModelOption,
   ModuleSummary,
   SaveSummary,
   StoryModule,
@@ -44,6 +45,8 @@ export const api = {
     invoke<GameStateSnapshot>("set_offline_mode", { saveId, offline }),
   getConfig: () => invoke<AppConfig>("get_config"),
   saveConfig: (config: AppConfig) => invoke<void>("save_config", { config }),
+  listAvailableModels: (config: AppConfig) =>
+    invoke<ModelOption[]>("list_available_models", { config }),
   testLlmConnection: () => invoke<string>("test_llm_connection"),
   resolveModuleAsset: (moduleId: string, relStem: string) =>
     invoke<string | null>("resolve_module_asset", { moduleId, relStem }),

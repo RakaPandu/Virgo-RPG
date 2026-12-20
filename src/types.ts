@@ -230,6 +230,15 @@ export interface AppConfig {
   narrative_font_size: "small" | "medium" | "large";
 }
 
+export interface ModelOption {
+  id: string;
+  label: string;
+  description: string;
+  supports_vision: boolean;
+  long_context: boolean;
+  recommended: boolean;
+}
+
 export interface ValidationIssue {
   file: string;
   context: string;

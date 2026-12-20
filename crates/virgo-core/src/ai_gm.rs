@@ -4,9 +4,100 @@ use crate::models::{
     LlmProvider, SafetyThreshold, SceneDef, StatBlock, StoryModule, TurnLogEntry,
 };
 use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelOption {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub supports_vision: bool,
+    pub long_context: bool,
+    pub recommended: bool,
+}
+
+fn describe_model(id: &str, display_name: &str) -> ModelOption {
+    let lower = id.to_ascii_lowercase();
+    if lower.contains("gemini-2.5-flash") && !lower.contains("lite") {
+        ModelOption {
+            id: id.to_string(),
+            label: display_name.to_string(),
+            description: "Best balance for RPG storytelling, long text & fast turns.".to_string(),
+            supports_vision: true,
+            long_context: true,
+            recommended: true,
+        }
+    } else if lower.contains("gemini-2.5-pro") {
+        ModelOption {
+            id: id.to_string(),
+            label: display_name.to_string(),
+            description: "Deep reasoning & richest prose for long campaigns (slower).".to_string(),
+            supports_vision: true,
+            long_context: true,
+            recommended: true,
+        }
+    } else if lower.contains("flash-lite") {
+        ModelOption {
+            id: id.to_string(),
+            label: display_name.to_string(),
+            description: "Ultra-fast & cheapest, good for quick short exchanges.".to_string(),
+            supports_vision: true,
+            long_context: true,
+            recommended: false,
+        }
+    } else if lower.contains("gemini-2.0-flash") || lower.contains("gemini-1.5-flash") {
+        ModelOption {
+            id: id.to_string(),
+            label: display_name.to_string(),
+            description: "Reliable fast model with long context support.".to_string(),
+            supports_vision: true,
+            long_context: true,
+            recommended: false,
+        }
+    } else if lower.contains("gemini-1.5-pro") {
+        ModelOption {
+            id: id.to_string(),
+            label: display_name.to_string(),
+            description: "Great for long narrative context & detailed worldbuilding.".to_string(),
+            supports_vision: true,
+            long_context: true,
+            recommended: false,
+        }
+    } else {
+        let vision = lower.contains("vision")
+            || lower.contains("vl")
+            || lower.contains("4o")
+            || lower.contains("gemini")
+            || lower.contains("claude-3")
+            || lower.contains("claude-sonnet")
+            || lower.contains("claude-opus")
+            || lower.contains("pixtral");
+        let long_ctx = lower.contains("gemini")
+            || lower.contains("claude")
+            || lower.contains("128k")
+            || lower.contains("pro")
+            || lower.contains("gpt-4");
+        let recommended = lower.contains("claude-sonnet")
+            || lower.contains("gpt-4o-mini")
+            || lower.contains("deepseek-chat");
+        let desc = if long_ctx {
+            "Good for long narrative context and roleplay."
+        } else {
+            "General text model for chat & choices."
+        };
+        ModelOption {
+            id: id.to_string(),
+            label: display_name.to_string(),
+            description: desc.to_string(),
+            supports_vision: vision,
+            long_context: long_ctx,
+            recommended,
+        }
+    }
+}
 
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -161,6 +252,100 @@ impl AiGmClient {
         };
 
         parse_ai_gm_json(&raw_text)
+    }
+
+    pub async fn list_models(&self, config: &AppConfig) -> Result<Vec<ModelOption>, VirgoError> {
+        let mut models = match config.llm_provider {
+            LlmProvider::Gemini => {
+                if config.gemini_api_key.trim().is_empty() {
+                    return Err(VirgoError::AiProvider("Enter a Gemini API key first".to_string()));
+                }
+                let url = format!("{GEMINI_BASE_URL}/models");
+                let resp = self
+                    .http
+                    .get(&url)
+                    .header("x-goog-api-key", config.gemini_api_key.trim())
+                    .send()
+                    .await?;
+                let status = resp.status();
+                let text = resp.text().await?;
+                if !status.is_success() {
+                    return Err(VirgoError::AiProvider(format!(
+                        "Gemini HTTP {status}: {}",
+                        extract_error_snippet(&text)
+                    )));
+                }
+                let val: Value = serde_json::from_str(&text)?;
+                let mut out = Vec::new();
+                if let Some(arr) = val.get("models").and_then(Value::as_array) {
+                    for m in arr {
+                        let methods = m
+                            .get("supportedGenerationMethods")
+                            .and_then(Value::as_array);
+                        let supports_gen = methods.is_some_and(|list| {
+                            list.iter().any(|x| x.as_str() == Some("generateContent"))
+                        });
+                        if !supports_gen {
+                            continue;
+                        }
+                        let raw_name = m.get("name").and_then(Value::as_str).unwrap_or("");
+                        let id = raw_name.trim_start_matches("models/");
+                        if id.is_empty() || id.contains("embedding") || id.contains("aqa") || id.contains("imagen") {
+                            continue;
+                        }
+                        let display = m
+                            .get("displayName")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(id);
+                        out.push(describe_model(id, display));
+                    }
+                }
+                out
+            }
+            LlmProvider::OpenAiCompatible => {
+                if config.openai_base_url.trim().is_empty() {
+                    return Err(VirgoError::AiProvider("Enter a Base URL first".to_string()));
+                }
+                let url = format!(
+                    "{}/models",
+                    config.openai_base_url.trim().trim_end_matches('/')
+                );
+                let mut req = self.http.get(&url);
+                if !config.openai_api_key.trim().is_empty() {
+                    req = req.bearer_auth(config.openai_api_key.trim());
+                }
+                let resp = req.send().await?;
+                let status = resp.status();
+                let text = resp.text().await?;
+                if !status.is_success() {
+                    return Err(VirgoError::AiProvider(format!(
+                        "OpenAI-compatible HTTP {status}: {}",
+                        extract_error_snippet(&text)
+                    )));
+                }
+                let val: Value = serde_json::from_str(&text)?;
+                let mut out = Vec::new();
+                if let Some(arr) = val.get("data").and_then(Value::as_array) {
+                    for m in arr.iter().take(80) {
+                        let id = m.get("id").and_then(Value::as_str).unwrap_or("");
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let display = m.get("name").and_then(Value::as_str).unwrap_or(id);
+                        out.push(describe_model(id, display));
+                    }
+                }
+                out
+            }
+        };
+
+        models.sort_by(|a, b| {
+            b.recommended
+                .cmp(&a.recommended)
+                .then_with(|| a.label.cmp(&b.label))
+        });
+        Ok(models)
     }
 
     pub async fn test_connection(&self, config: &AppConfig) -> Result<String, VirgoError> {

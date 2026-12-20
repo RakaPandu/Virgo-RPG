@@ -31,6 +31,7 @@ import {
   type EquipmentSlot,
   type GameStateSnapshot,
   type ItemCategory,
+  type ModelOption,
   type ModuleSummary,
   type SafetyThreshold,
   type SaveSummary,
@@ -1241,6 +1242,60 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
   );
 }
 
+const DEFAULT_GEMINI_MODELS: ModelOption[] = [
+  {
+    id: "gemini-2.5-flash",
+    label: "Gemini 2.5 Flash",
+    description: "Best balance for RPG storytelling, long text & fast turns.",
+    supports_vision: true,
+    long_context: true,
+    recommended: true,
+  },
+  {
+    id: "gemini-2.5-pro",
+    label: "Gemini 2.5 Pro",
+    description: "Deep reasoning & richest prose for long campaigns (slower).",
+    supports_vision: true,
+    long_context: true,
+    recommended: true,
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    label: "Gemini 2.5 Flash-Lite",
+    description: "Ultra-fast & cheapest, good for quick short exchanges.",
+    supports_vision: true,
+    long_context: true,
+    recommended: false,
+  },
+];
+
+const DEFAULT_OPENAI_MODELS: ModelOption[] = [
+  {
+    id: "google/gemini-2.5-flash",
+    label: "Google: Gemini 2.5 Flash",
+    description: "Best balance for RPG storytelling, long text & fast turns.",
+    supports_vision: true,
+    long_context: true,
+    recommended: true,
+  },
+  {
+    id: "anthropic/claude-3.5-sonnet",
+    label: "Anthropic: Claude 3.5 Sonnet",
+    description: "Top-tier creative writing & nuanced NPC dialogue.",
+    supports_vision: true,
+    long_context: true,
+    recommended: true,
+  },
+  {
+    id: "deepseek/deepseek-chat",
+    label: "DeepSeek Chat",
+    description: "Strong low-cost roleplay model (text only).",
+    supports_vision: false,
+    long_context: true,
+    recommended: true,
+  },
+];
+
 function SettingsView({
   config,
   cacheBytes,
@@ -1257,6 +1312,44 @@ function SettingsView({
   onClearCache: () => void;
 }) {
   const [draft, setDraft] = useState<AppConfig>(config);
+  const [models, setModels] = useState<ModelOption[]>(
+    config.llm_provider === "gemini" ? DEFAULT_GEMINI_MODELS : DEFAULT_OPENAI_MODELS,
+  );
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsMsg, setModelsMsg] = useState<string | null>(null);
+
+  const activeModelId =
+    draft.llm_provider === "gemini" ? draft.gemini_model : draft.openai_model;
+  const activeModelMeta =
+    models.find((m) => m.id === activeModelId) ?? models[0] ?? null;
+
+  const fetchModels = async (cfg: AppConfig) => {
+    setLoadingModels(true);
+    setModelsMsg(null);
+    try {
+      const list = await api.listAvailableModels(cfg);
+      if (list.length > 0) {
+        setModels(list);
+        setModelsMsg(`Loaded ${list.length} available models.`);
+        const cur = cfg.llm_provider === "gemini" ? cfg.gemini_model : cfg.openai_model;
+        if (!list.some((m) => m.id === cur)) {
+          const pick = list[0].id;
+          setDraft((prev) =>
+            prev.llm_provider === "gemini"
+              ? { ...prev, gemini_model: pick }
+              : { ...prev, openai_model: pick },
+          );
+        }
+      } else {
+        setModelsMsg("No compatible models returned.");
+      }
+    } catch (e) {
+      setModelsMsg(String(e));
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
   const safetyOptions: { value: SafetyThreshold; label: string }[] = [
     { value: "BlockMediumAndAbove", label: "Medium" },
     { value: "BlockOnlyHigh", label: "Relaxed" },
@@ -1280,7 +1373,12 @@ function SettingsView({
         <h2 className="font-serif text-sm font-bold text-[#F2C36B]">Text AI Game Master (BYOK)</h2>
         <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08]">
           <button
-            onClick={() => setDraft({ ...draft, llm_provider: "gemini" })}
+            onClick={() => {
+              const next = { ...draft, llm_provider: "gemini" as const };
+              setDraft(next);
+              setModels(DEFAULT_GEMINI_MODELS);
+              setModelsMsg(null);
+            }}
             className={`py-1.5 rounded text-xs font-bold ${
               draft.llm_provider === "gemini" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
             }`}
@@ -1288,7 +1386,12 @@ function SettingsView({
             Gemini API
           </button>
           <button
-            onClick={() => setDraft({ ...draft, llm_provider: "open_ai_compatible" })}
+            onClick={() => {
+              const next = { ...draft, llm_provider: "open_ai_compatible" as const };
+              setDraft(next);
+              setModels(DEFAULT_OPENAI_MODELS);
+              setModelsMsg(null);
+            }}
             className={`py-1.5 rounded text-xs font-bold ${
               draft.llm_provider === "open_ai_compatible"
                 ? "bg-[#2E2923] text-[#F2C36B]"
@@ -1300,21 +1403,22 @@ function SettingsView({
         </div>
 
         {draft.llm_provider === "gemini" ? (
-          <>
+          <div className="flex gap-2">
             <input
               type="password"
               value={draft.gemini_api_key}
               onChange={(e) => setDraft({ ...draft, gemini_api_key: e.target.value })}
               placeholder="Gemini API Key"
-              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
+              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
             />
-            <input
-              value={draft.gemini_model}
-              onChange={(e) => setDraft({ ...draft, gemini_model: e.target.value })}
-              placeholder="gemini-2.5-flash"
-              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
-            />
-          </>
+            <button
+              disabled={loadingModels}
+              onClick={() => fetchModels(draft)}
+              className="shrink-0 px-3 py-2 rounded-lg bg-[#231F19] border border-[#F2C36B]/60 text-xs font-bold text-[#F2C36B] disabled:opacity-50"
+            >
+              {loadingModels ? "Loading..." : "Load Models"}
+            </button>
+          </div>
         ) : (
           <>
             <input
@@ -1323,21 +1427,79 @@ function SettingsView({
               placeholder="https://openrouter.ai/api/v1"
               className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
             />
-            <input
-              type="password"
-              value={draft.openai_api_key}
-              onChange={(e) => setDraft({ ...draft, openai_api_key: e.target.value })}
-              placeholder="API Key"
-              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
-            />
-            <input
-              value={draft.openai_model}
-              onChange={(e) => setDraft({ ...draft, openai_model: e.target.value })}
-              placeholder="Model name"
-              className="w-full px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs font-mono"
-            />
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={draft.openai_api_key}
+                onChange={(e) => setDraft({ ...draft, openai_api_key: e.target.value })}
+                placeholder="API Key"
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs"
+              />
+              <button
+                disabled={loadingModels}
+                onClick={() => fetchModels(draft)}
+                className="shrink-0 px-3 py-2 rounded-lg bg-[#231F19] border border-[#F2C36B]/60 text-xs font-bold text-[#F2C36B] disabled:opacity-50"
+              >
+                {loadingModels ? "Loading..." : "Load Models"}
+              </button>
+            </div>
           </>
         )}
+
+        {/* Model Dropdown + Capability Card */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-[#D2C5B2]">AI Model</div>
+          <select
+            value={activeModelId}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraft((prev) =>
+                prev.llm_provider === "gemini"
+                  ? { ...prev, gemini_model: val }
+                  : { ...prev, openai_model: val },
+              );
+            }}
+            className="w-full px-3 py-2.5 rounded-lg bg-[#110E08] border border-[#4E4637] text-xs text-[#EAE1D7] focus:border-[#F2C36B] outline-none"
+          >
+            {models.map((m) => (
+              <option key={m.id} value={m.id} className="bg-[#110E08] text-[#EAE1D7]">
+                {m.recommended ? `★ ${m.label}` : m.label}
+              </option>
+            ))}
+          </select>
+
+          {activeModelMeta && (
+            <div className="rounded-lg bg-[#110E08] border border-[#4E4637]/70 p-2.5 space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {activeModelMeta.recommended && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F2C36B]/20 text-[#F2C36B] border border-[#F2C36B]/50">
+                    ★ Recommended
+                  </span>
+                )}
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    activeModelMeta.supports_vision
+                      ? "bg-[#6EE7B7]/15 text-[#6EE7B7] border-[#6EE7B7]/40"
+                      : "bg-[#2E2923] text-[#9B8F7E] border-[#4E4637]"
+                  }`}
+                >
+                  {activeModelMeta.supports_vision ? "Vision Supported" : "Text Only"}
+                </span>
+                {activeModelMeta.long_context && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#AFCBFF]/15 text-[#AFCBFF] border border-[#AFCBFF]/40">
+                    Long Text
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-[#D2C5B2] leading-snug">
+                {activeModelMeta.description}
+              </p>
+              <p className="text-[10px] font-mono text-[#9B8F7E] truncate">{activeModelMeta.id}</p>
+            </div>
+          )}
+
+          {modelsMsg && <p className="text-[11px] text-[#DCC399]">{modelsMsg}</p>}
+        </div>
 
         {/* SAPA-aligned Safety Filter Level */}
         <div className="space-y-1.5 pt-1">

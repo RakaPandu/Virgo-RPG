@@ -1,6 +1,7 @@
 use std::path::Path;
 use tauri::{Manager, State};
 use tokio::sync::Mutex;
+use virgo_core::ai_gm::ModelOption;
 use virgo_core::cloudflare::{dir_size_bytes, CloudflareImageClient};
 use virgo_core::models::{
     AppConfig, EquipmentSlot, GameStateSnapshot, ModuleSummary, SaveSummary, StoryModule,
@@ -211,6 +212,16 @@ async fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<()
 }
 
 #[tauri::command]
+async fn list_available_models(
+    state: State<'_, AppState>,
+    config: AppConfig,
+) -> Result<Vec<ModelOption>, String> {
+    let client = &state.engine.lock().await.ai_client;
+    // Clone HTTP work outside? Wait — keep it simple: AiGmClient is stateless & fast.
+    client.list_models(&config).await.map_err(map_err)
+}
+
+#[tauri::command]
 async fn test_llm_connection(state: State<'_, AppState>) -> Result<String, String> {
     let eng = state.engine.lock().await;
     let cfg = eng.get_config().map_err(map_err)?;
@@ -347,6 +358,7 @@ pub fn run() {
             set_offline_mode,
             get_config,
             save_config,
+            list_available_models,
             test_llm_connection,
             resolve_module_asset,
             generate_scene_art,
