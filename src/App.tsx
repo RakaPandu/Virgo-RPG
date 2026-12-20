@@ -1226,6 +1226,7 @@ function CharacterView({
   const [tab, setTab] = useState<"equip" | "inv">("equip");
   const [catFilter, setCatFilter] = useState<"all" | ItemCategory>("all");
   const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
+  const [itemIcons, setItemIcons] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -1235,10 +1236,28 @@ function CharacterView({
         if (!cancelled && p) setPortraitUrl(convertFileSrc(p));
       })
       .catch(() => {});
+
+    // Resolve unique art for rare/epic/legendary items & stock icons for common/uncommon.
+    snap.inventory.forEach((entry) => {
+      const def = module.items[entry.item_id];
+      if (!def) return;
+      const isUnique =
+        def.rarity === "rare" || def.rarity === "epic" || def.rarity === "legendary";
+      const stem = isUnique ? `items/${def.id}` : `items/stock_${def.category}`;
+      api
+        .resolveModuleAsset(snap.module_id, stem)
+        .then((p) => {
+          if (!cancelled && p) {
+            setItemIcons((prev) => ({ ...prev, [def.id]: convertFileSrc(p) }));
+          }
+        })
+        .catch(() => {});
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [snap.module_id, snap.character.background_id]);
+  }, [snap.module_id, snap.character.background_id, snap.inventory]);
 
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -1356,14 +1375,33 @@ function CharacterView({
                     RARITY_BORDER[def.rarity]
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-[#EAE1D7]">
-                      {def.name}
-                      {entry.quantity > 1 ? ` ×${entry.quantity}` : ""}
-                    </span>
-                    <span className="text-[11px] capitalize text-[#9B8F7E]">{def.category}</span>
+                  <div className="flex items-start gap-2.5">
+                    {itemIcons[def.id] ? (
+                      <img
+                        src={itemIcons[def.id]}
+                        alt={def.name}
+                        className={`w-11 h-11 rounded-lg object-cover border shrink-0 ${RARITY_BORDER[def.rarity]}`}
+                      />
+                    ) : (
+                      <div
+                        className={`w-11 h-11 rounded-lg bg-[#110E08] border flex items-center justify-center font-mono text-[10px] font-bold uppercase text-[#9B8F7E] shrink-0 ${RARITY_BORDER[def.rarity]}`}
+                      >
+                        {def.category.slice(0, 3)}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-[#EAE1D7] truncate">
+                          {def.name}
+                          {entry.quantity > 1 ? ` ×${entry.quantity}` : ""}
+                        </span>
+                        <span className="text-[11px] capitalize text-[#9B8F7E] shrink-0">
+                          {def.rarity}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#D2C5B2]">{def.description}</p>
+                    </div>
                   </div>
-                  <p className="text-xs text-[#D2C5B2]">{def.description}</p>
                   <div className="flex gap-2 pt-1">
                     {def.slot && (
                       <button

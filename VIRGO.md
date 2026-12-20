@@ -137,9 +137,13 @@ Use `tier: "main"` for story-critical characters (they receive **original custom
 - stackable: true
 - heal_hp: "2d4+2"
 - value: 12
-- image_prompt: "small glass vial glowing crimson potion, dark obsidian background"
+- stock_image: "stock_consumable"
 - description: "Restores vitality with a sharp taste of iron and cloves."
 ```
+
+**Item, Weapon & Armor Artwork Policy for Gemini App:**
+- **`common` & `uncommon` items:** Never request unique generated images; assign `stock_image` (`stock_weapon`, `stock_armor`, `stock_consumable`, `stock_quest`, `stock_misc`).
+- **`rare`, `epic`, & `legendary` items:** Always write a distinctive `image_prompt` and save/generate unique artwork at `assets/items/<item_id>.jpg`.
 
 ### 3.6 `flags.md`
 Every flag used anywhere in conditions or effects **must** be declared here first.
