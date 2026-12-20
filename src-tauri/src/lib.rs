@@ -281,6 +281,33 @@ async fn clear_image_cache(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Embeds the starter campaign so first-launch seeding works reliably on Android
+/// (where Tauri `resource_dir()` points inside the APK archive rather than a normal directory).
+fn seed_bundled_starter(engine: &mut VirgoEngine, data_dir: &Path) {
+    let dest = data_dir.join("modules").join("ashfall-citadel");
+    let files: &[(&str, &[u8])] = &[
+        ("manifest.md", include_bytes!("../../starter-campaigns/ashfall-citadel/manifest.md")),
+        ("world.md", include_bytes!("../../starter-campaigns/ashfall-citadel/world.md")),
+        ("backgrounds.md", include_bytes!("../../starter-campaigns/ashfall-citadel/backgrounds.md")),
+        ("npcs.md", include_bytes!("../../starter-campaigns/ashfall-citadel/npcs.md")),
+        ("items.md", include_bytes!("../../starter-campaigns/ashfall-citadel/items.md")),
+        ("flags.md", include_bytes!("../../starter-campaigns/ashfall-citadel/flags.md")),
+        ("chapters/01_prologue.md", include_bytes!("../../starter-campaigns/ashfall-citadel/chapters/01_prologue.md")),
+        ("assets/cover.jpg", include_bytes!("../../starter-campaigns/ashfall-citadel/assets/cover.jpg")),
+        ("assets/portraits/bg_exiled_knight.jpg", include_bytes!("../../starter-campaigns/ashfall-citadel/assets/portraits/bg_exiled_knight.jpg")),
+        ("assets/portraits/bg_ash_scholar.jpg", include_bytes!("../../starter-campaigns/ashfall-citadel/assets/portraits/bg_ash_scholar.jpg")),
+        ("assets/scenes/ch01_gate.jpg", include_bytes!("../../starter-campaigns/ashfall-citadel/assets/scenes/ch01_gate.jpg")),
+    ];
+    for (rel, bytes) in files {
+        let out = dest.join(rel);
+        if let Some(parent) = out.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&out, bytes);
+    }
+    let _ = engine.import_dir(&dest);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -294,12 +321,7 @@ pub fn run() {
 
             // Seed bundled starter campaign on first launch if Library is empty.
             if engine.list_modules().map(|m| m.is_empty()).unwrap_or(true) {
-                if let Ok(res_dir) = app.path().resource_dir() {
-                    let starter = res_dir.join("starter-campaigns").join("ashfall-citadel");
-                    if starter.join("manifest.md").exists() {
-                        let _ = engine.import_dir(&starter);
-                    }
-                }
+                seed_bundled_starter(&mut engine, &data_dir);
             }
 
             app.manage(AppState {

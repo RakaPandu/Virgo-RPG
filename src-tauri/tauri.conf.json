@@ -27,9 +27,6 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
-    "resources": [
-      "../starter-campaigns/**/*"
-    ]
+    "targets": "all"
   }
 }
