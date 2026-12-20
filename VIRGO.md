@@ -88,14 +88,29 @@ Each playable origin starts with `## bg_<id>`.
 **Valid Equipment Slots:** `head`, `body`, `main_hand`, `off_hand`, `hands`, `feet`, `accessory_1`, `accessory_2`.
 
 ### 3.4 `npcs.md`
+Use `tier: "main"` for story-critical characters (they receive **original custom character portraits**), and `tier: "minor"` for generic/background characters (they use **neutral stock portraits** without distinctive facial features—never waste unique portraits on guards, crowds, citizens, or unnamed nobles!).
 ```markdown
 ## varek
 - name: "Captain Varek"
+- tier: "main"               # "main" (original portrait) | "minor" (stock portrait)
 - role: "Gatekeeper of the Iron Order"
+- portrait_prompt: "weathered gatekeeper captain in dark steel plate, lantern light, oil painting"
 - initial_disposition: "Wary"
 - voice: "Raspy, clipped, tired of liars."
 - bio: "A veteran captain who has buried too many recruits outside the portcullis."
+
+## city_guard
+- name: "Iron Order Watchman"
+- tier: "minor"
+- stock_portrait: "guard"    # guard | citizen | noble | merchant | bandit | default
+- role: "Gate Guard"
+- initial_disposition: "Wary"
+- voice: "Terse, dutiful."
+- bio: "Anonymous armored halberdier assigned to the outer wall."
 ```
+**Portrait Policy for Gemini App:**
+- **Main NPCs (`tier: "main"`):** Always write a specific `portrait_prompt` and save/generate an original portrait at `assets/npcs/<npc_id>.jpg`.
+- **Minor / Unnamed NPCs (`tier: "minor"` or background crowd, guards, citizens, unknown nobles):** Never request or invent distinctive facial portraits; mark `tier: "minor"` and assign a `stock_portrait` archetype (`guard`, `citizen`, `noble`, `merchant`, `bandit`, `default`).
 
 ### 3.5 `items.md`
 ```markdown

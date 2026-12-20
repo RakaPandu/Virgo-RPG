@@ -879,13 +879,26 @@ function PlayView({
     });
   }, [snap.module_id, module]);
 
-  const findNpcPortrait = (speaker: string): string | null => {
-    if (!module) return null;
+  const findNpcPortrait = (speaker: string): { url: string | null; stockTag: string } => {
     const lower = speaker.toLowerCase();
-    const match = Object.values(module.npcs).find(
-      (n) => lower.includes(n.name.toLowerCase()) || lower.includes(n.id.toLowerCase()),
-    );
-    return match ? npcPortraits[match.id] ?? null : null;
+    if (module) {
+      const match = Object.values(module.npcs).find(
+        (n) => lower.includes(n.name.toLowerCase()) || lower.includes(n.id.toLowerCase()),
+      );
+      if (match && npcPortraits[match.id]) {
+        return { url: npcPortraits[match.id], stockTag: "main" };
+      }
+    }
+    if (/guard|watch|soldier|halberd|knight|sentry/.test(lower)) {
+      return { url: npcPortraits["stock_guard"] ?? null, stockTag: "GRD" };
+    }
+    if (/noble|lord|lady|duke|count|baron/.test(lower)) {
+      return { url: npcPortraits["stock_noble"] ?? null, stockTag: "NBL" };
+    }
+    if (/citizen|crowd|villager|peasant|stranger|traveler|merchant|vendor/.test(lower)) {
+      return { url: npcPortraits["stock_citizen"] ?? null, stockTag: "NPC" };
+    }
+    return { url: npcPortraits["stock_default"] ?? null, stockTag: speaker.charAt(0).toUpperCase() || "?" };
   };
 
   return (
@@ -1006,15 +1019,23 @@ function PlayView({
                   key={i}
                   className="rounded-lg bg-[#231F19] border-l-2 border-[#F2C36B] px-3 py-2.5 flex items-start gap-2.5"
                 >
-                  {avatar ? (
+                  {avatar.url ? (
                     <img
-                      src={avatar}
+                      src={avatar.url}
                       alt={d.speaker}
                       className="w-10 h-10 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
                     />
                   ) : (
-                    <div className="w-10 h-10 rounded-full bg-[#110E08] border border-[#F2C36B]/50 flex items-center justify-center font-serif text-sm font-bold text-[#F2C36B] shrink-0">
-                      {d.speaker.charAt(0).toUpperCase()}
+                    <div
+                      className={`w-10 h-10 rounded-full bg-[#110E08] border flex items-center justify-center font-mono text-[10px] font-bold shrink-0 ${
+                        avatar.stockTag === "GRD" ||
+                        avatar.stockTag === "NBL" ||
+                        avatar.stockTag === "NPC"
+                          ? "border-[#9B8F7E]/50 text-[#9B8F7E]"
+                          : "border-[#F2C36B]/50 text-[#F2C36B]"
+                      }`}
+                    >
+                      {avatar.stockTag}
                     </div>
                   )}
                   <div className="min-w-0 flex-1 space-y-0.5">
