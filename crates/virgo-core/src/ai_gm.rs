@@ -176,8 +176,11 @@ impl AiGmClient {
              Stats: STR {} DEX {} CON {} INT {} WIS {} CHA {}\n\
              Equipped: [{}]\nInventory: [{}]\nFlags: [{}]\n\n\
              Allowed flag IDs: [{}]\nSuggested next scenes: [{}]\n\n\
-             STRICT RULES:\n\
-             - Return ONLY valid JSON matching:\n\
+             STRICT RULES:
+             - Write immersive, novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (250–450 words)** per turn.
+             - Include sensory grounding (atmosphere, lighting, sound, texture), character movement, internal reaction, and natural NPC dialogue.
+             - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; pause only at a genuine dramatic turning point or meaningful choice.
+             - Return ONLY valid JSON matching:
                {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\"}}],\
                  \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":12,\"reason\":\"...\"}},\
                  \"proposed_effects\":[{{\"type\":\"set_flag|add_gold|add_hp|add_item|remove_item\",\"id\":\"...\",\"value\":...}}],\
@@ -400,8 +403,8 @@ impl AiGmClient {
             }],
             "safetySettings": build_safety_settings(safety),
             "generationConfig": {
-                "temperature": 0.85,
-                "maxOutputTokens": 1200,
+                "temperature": 0.88,
+                "maxOutputTokens": 3072,
                 "responseMimeType": "application/json"
             }
         });
@@ -448,7 +451,8 @@ impl AiGmClient {
                 { "role": "system", "content": system_prompt },
                 { "role": "user", "content": user_prompt }
             ],
-            "temperature": 0.85,
+            "temperature": 0.88,
+            "max_tokens": 3072,
             "response_format": { "type": "json_object" }
         }));
         if !api_key.trim().is_empty() {

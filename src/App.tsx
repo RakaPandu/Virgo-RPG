@@ -889,7 +889,7 @@ function PlayView({
                 {r.success !== null ? (r.success ? " — Success" : " — Failed") : ""}
               </div>
             ))}
-            <p className="font-serif text-[15px] leading-[1.68] text-[#EAE1D7] whitespace-pre-line">
+            <p className="font-serif text-[15px] leading-[1.78] text-[#EAE1D7] whitespace-pre-line">
               {log.narration}
             </p>
             {log.npc_dialogue.map((d, i) => (
@@ -958,29 +958,42 @@ function PlayView({
         )}
 
         {!snap.offline_mode && !snap.active_combat && (
-          <form
-            className="flex items-center gap-2 pt-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!freeText.trim()) return;
-              onFreeText(freeText.trim());
-              setFreeText("");
-            }}
-          >
-            <input
-              value={freeText}
-              onChange={(e) => setFreeText(e.target.value)}
-              placeholder="Describe your action (AI GM)..."
-              className="flex-1 px-3 py-2 rounded-lg bg-[#1F1B15] border border-[#4E4637] text-xs text-[#EAE1D7] focus:border-[#F2C36B] outline-none"
-            />
+          <div className="space-y-1.5 pt-1">
             <button
-              type="submit"
-              disabled={busy || !freeText.trim()}
-              className="p-2 rounded-lg bg-[#F2C36B] text-[#412D00] disabled:opacity-40"
+              disabled={busy}
+              onClick={() =>
+                onFreeText(
+                  "Continue the story naturally from this moment. Advance the scene by one rich novel-style beat (3–5 paragraphs, 250–450 words) with sensory details, atmosphere, character reactions, and natural NPC dialogue, pausing only at the next meaningful choice or turning point.",
+                )
+              }
+              className="w-full py-2 rounded-lg bg-[#2E2923] border border-[#F2C36B]/70 text-xs font-bold text-[#F2C36B] hover:brightness-110 disabled:opacity-40"
             >
-              <Send className="w-4 h-4" />
+              Continue Story →
             </button>
-          </form>
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!freeText.trim()) return;
+                onFreeText(freeText.trim());
+                setFreeText("");
+              }}
+            >
+              <input
+                value={freeText}
+                onChange={(e) => setFreeText(e.target.value)}
+                placeholder="Describe your action (AI GM)..."
+                className="flex-1 px-3 py-2 rounded-lg bg-[#1F1B15] border border-[#4E4637] text-xs text-[#EAE1D7] focus:border-[#F2C36B] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={busy || !freeText.trim()}
+                className="p-2 rounded-lg bg-[#F2C36B] text-[#412D00] disabled:opacity-40"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
         )}
       </div>
     </div>
