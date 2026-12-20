@@ -36,7 +36,7 @@ Never try to dump a massive campaign in one truncated response. Deliver cleanly 
    - Set `accent_color` in `manifest.md` to match the theme (e.g., `#C85A32` ember for dark fantasy, `#38BDF8` cyan for mecha/sci-fi, `#F59E0B` amber for industrial/noir).
    - For Mecha/Sci-Fi, flavor the 8 equipment slots cleanly inside item names/descriptions (`head` = Sensor Array/Helm, `body` = Chassis/Core, `main_hand` = Primary Weapon, `off_hand` = Shield/Secondary, `hands` = Actuators/Gauntlets, `feet` = Thrusters/Legs, `accessory_1/2` = Aux Modules).
 3. **Meaningful Endings (Soft Arc Pacing):**
-   - Set `target_turns: 32` (or user-requested duration, min `8`) in `manifest.md`.
+   - Set `target_turns: 100` (Epic Saga default — ~35,000–50,000 words total; or user-requested duration, min `8`) in `manifest.md`.
    - Always include reachable ending scenes (`is_ending: true`) covering multiple outcomes (Victory / Bittersweet / Fallen) anchored to key story flags.
 4. **Language Rules:**
    - Prose, dialogue, item names, bios, and journal labels follow the user's chosen language (`English` or `Bahasa Indonesia`).
@@ -62,7 +62,7 @@ start_scene: "ch01_opening"  # MUST match a ## <scene_id> in chapters/*.md
 inventory_mode: "slots"      # "slots" | "weight"
 inventory_capacity: 20
 starting_gold: 25
-target_turns: 32             # soft arc pacing target (never hard-locks player)
+target_turns: 100            # soft arc pacing target (never hard-locks player)
 ---
 Two-sentence atmospheric synopsis displayed on the Library card.
 ```
