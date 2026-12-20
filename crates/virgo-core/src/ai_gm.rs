@@ -176,9 +176,9 @@ impl AiGmClient {
             .collect();
 
         let arc_guidance = match arc_phase {
-            StoryArcPhase::Setup => "ARC PHASE: SETUP — Introduce atmosphere, stakes, NPC motives, and early clues naturally.",
-            StoryArcPhase::RisingAction => "ARC PHASE: RISING ACTION — Deepen conflicts, reveal secrets, escalate tension, and introduce tactical or moral dilemmas.",
-            StoryArcPhase::Climax => "ARC PHASE: CLIMAX — Converge threads toward the central confrontation or major turning point. Build toward a satisfying resolution without rushing.",
+            StoryArcPhase::Setup => "ARC PHASE: SETUP — Take your time. Establish atmosphere, character dynamics, quiet moments, and early mysteries naturally. Do NOT rush toward conflict resolution.",
+            StoryArcPhase::RisingAction => "ARC PHASE: RISING ACTION — Deepen conflicts, reveal secrets, introduce travel, side complications, and moral dilemmas. Let the campaign breathe.",
+            StoryArcPhase::Climax => "ARC PHASE: CLIMAX — Converge threads toward the central confrontation or major turning point. Build tension across multiple turns before concluding.",
             StoryArcPhase::Finale => "ARC PHASE: FINALE (Soft Ending Available) — The chronicle has reached its natural crescendo. Offer at least one meaningful ending/resolution choice (`is_ending: true`, kind: \"ending\"), while still letting the player keep exploring if they choose non-ending actions.",
         };
 
@@ -195,7 +195,7 @@ impl AiGmClient {
              ELASTIC SPINE STORYTELLING RULES:\n\
              - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, combat skills, tactical maneuvers, and organic sub-scenes.\n\
              - Stay anchored to the campaign's lore, NPC personalities, declared flags/items, and chapter direction.\n\
-             - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (250–450 words)** per turn.\n\
+             - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (300–500 words)** per turn.\n\
              - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point.\n\
              - ALWAYS generate 3 to 4 contextual `choices` matching what JUST happened in your narration (mix of narrative, stat checks with `check_stat`/`check_dc`, combat/skill moves, or item use).\n\
              - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending` with `{{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}}`.\n\
@@ -429,7 +429,7 @@ impl AiGmClient {
             "safetySettings": build_safety_settings(safety),
             "generationConfig": {
                 "temperature": 0.88,
-                "maxOutputTokens": 3072,
+                "maxOutputTokens": 4096,
                 "responseMimeType": "application/json"
             }
         });
@@ -477,7 +477,7 @@ impl AiGmClient {
                 { "role": "user", "content": user_prompt }
             ],
             "temperature": 0.88,
-            "max_tokens": 3072,
+            "max_tokens": 4096,
             "response_format": { "type": "json_object" }
         }));
         if !api_key.trim().is_empty() {

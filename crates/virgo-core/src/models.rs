@@ -264,7 +264,7 @@ pub struct Manifest {
 }
 
 fn default_target_turns() -> u32 {
-    16
+    32
 }
 
 fn default_version() -> String {

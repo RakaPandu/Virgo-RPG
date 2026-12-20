@@ -233,6 +233,7 @@ export default function App() {
         {screen === "play" && snap && (
           <PlayView
             snap={snap}
+            module={activeModule}
             busy={busy}
             sceneArtUrl={sceneArtUrl}
             aiError={aiError}
@@ -835,6 +836,7 @@ function CharacterSetupView({
 
 function PlayView({
   snap,
+  module,
   busy,
   sceneArtUrl,
   aiError,
@@ -848,6 +850,7 @@ function PlayView({
   onCombatAction,
 }: {
   snap: GameStateSnapshot;
+  module: StoryModule | null;
   busy: boolean;
   sceneArtUrl: string | null;
   aiError: string | null;
@@ -861,7 +864,29 @@ function PlayView({
   onCombatAction: (action: "attack" | "flee" | "use_item", itemId?: string) => void;
 }) {
   const [freeText, setFreeText] = useState("");
+  const [npcPortraits, setNpcPortraits] = useState<Record<string, string>>({});
   const hpPct = Math.max(0, Math.min(100, (snap.character.hp / Math.max(1, snap.character.max_hp)) * 100));
+
+  useEffect(() => {
+    if (!module) return;
+    Object.values(module.npcs).forEach((npc) => {
+      api
+        .resolveModuleAsset(snap.module_id, `npcs/${npc.id}`)
+        .then((p) => {
+          if (p) setNpcPortraits((prev) => ({ ...prev, [npc.id]: convertFileSrc(p) }));
+        })
+        .catch(() => {});
+    });
+  }, [snap.module_id, module]);
+
+  const findNpcPortrait = (speaker: string): string | null => {
+    if (!module) return null;
+    const lower = speaker.toLowerCase();
+    const match = Object.values(module.npcs).find(
+      (n) => lower.includes(n.name.toLowerCase()) || lower.includes(n.id.toLowerCase()),
+    );
+    return match ? npcPortraits[match.id] ?? null : null;
+  };
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -974,15 +999,31 @@ function PlayView({
             <p className="font-serif text-[15px] leading-[1.78] text-[#EAE1D7] whitespace-pre-line">
               {log.narration}
             </p>
-            {log.npc_dialogue.map((d, i) => (
-              <div
-                key={i}
-                className="rounded-lg bg-[#231F19] border-l-2 border-[#F2C36B] px-3 py-2 space-y-0.5"
-              >
-                <div className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</div>
-                <div className="font-serif text-sm italic text-[#EAE1D7]">"{d.line}"</div>
-              </div>
-            ))}
+            {log.npc_dialogue.map((d, i) => {
+              const avatar = findNpcPortrait(d.speaker);
+              return (
+                <div
+                  key={i}
+                  className="rounded-lg bg-[#231F19] border-l-2 border-[#F2C36B] px-3 py-2.5 flex items-start gap-2.5"
+                >
+                  {avatar ? (
+                    <img
+                      src={avatar}
+                      alt={d.speaker}
+                      className="w-10 h-10 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-[#110E08] border border-[#F2C36B]/50 flex items-center justify-center font-serif text-sm font-bold text-[#F2C36B] shrink-0">
+                      {d.speaker.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</div>
+                    <div className="font-serif text-sm italic text-[#EAE1D7]">"{d.line}"</div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ))}
       </div>
@@ -1331,6 +1372,20 @@ function CharacterView({
 
 function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryModule }) {
   const npcs = Object.values(module.npcs);
+  const [npcPortraits, setNpcPortraits] = useState<Record<string, string>>({});
+  const [genNpcId, setGenNpcId] = useState<string | null>(null);
+
+  useEffect(() => {
+    npcs.forEach((n) => {
+      api
+        .resolveModuleAsset(snap.module_id, `npcs/${n.id}`)
+        .then((p) => {
+          if (p) setNpcPortraits((prev) => ({ ...prev, [n.id]: convertFileSrc(p) }));
+        })
+        .catch(() => {});
+    });
+  }, [snap.module_id]);
+
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
       <div className="flex items-center justify-between">
@@ -1369,15 +1424,55 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
             Encountered NPCs
           </h2>
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
             {npcs.map((n) => (
               <div
                 key={n.id}
-                className="shrink-0 w-44 rounded-lg bg-[#1F1B15] border border-[#4E4637] p-2.5"
+                className="shrink-0 w-44 rounded-lg bg-[#1F1B15] border border-[#4E4637] p-2.5 space-y-2"
               >
-                <div className="font-serif text-sm font-bold text-[#EAE1D7] truncate">{n.name}</div>
-                <div className="text-[11px] text-[#F2C36B]">{n.initial_disposition}</div>
+                <div className="flex items-center gap-2">
+                  {npcPortraits[n.id] ? (
+                    <img
+                      src={npcPortraits[n.id]}
+                      alt={n.name}
+                      className="w-10 h-10 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-[#110E08] border border-[#F2C36B]/50 flex items-center justify-center font-serif text-sm font-bold text-[#F2C36B] shrink-0">
+                      {n.name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-serif text-sm font-bold text-[#EAE1D7] truncate">
+                      {n.name}
+                    </div>
+                    <div className="text-[11px] text-[#F2C36B]">{n.initial_disposition}</div>
+                  </div>
+                </div>
                 <div className="text-[11px] text-[#9B8F7E] truncate">{n.role}</div>
+                {!npcPortraits[n.id] && (
+                  <button
+                    disabled={genNpcId === n.id}
+                    onClick={async () => {
+                      setGenNpcId(n.id);
+                      try {
+                        const path = await api.generateSceneArt(
+                          snap.module_id,
+                          `dark fantasy RPG character portrait of ${n.name}, ${n.role}, ${n.bio}, obsidian background, oil painting`,
+                        );
+                        setNpcPortraits((prev) => ({ ...prev, [n.id]: convertFileSrc(path) }));
+                      } catch {
+                        // Silently keep monogram fallback if Cloudflare credentials aren't set yet
+                      } finally {
+                        setGenNpcId(null);
+                      }
+                    }}
+                    className="w-full py-1 rounded bg-[#231F19] border border-[#F2C36B]/50 text-[10px] font-bold text-[#F2C36B] flex items-center justify-center gap-1 disabled:opacity-40"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    {genNpcId === n.id ? "Generating..." : "Generate Portrait"}
+                  </button>
+                )}
               </div>
             ))}
           </div>

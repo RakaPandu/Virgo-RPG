@@ -274,7 +274,7 @@ fn parse_manifest(raw: &str, issues: &mut Vec<ValidationIssue>) -> Option<Manife
         inventory_mode: inv_mode,
         inventory_capacity: get_i64(map, "inventory_capacity", 20).max(1) as u32,
         starting_gold: get_i64(map, "starting_gold", 0),
-        target_turns: get_i64(map, "target_turns", 16).max(4) as u32,
+        target_turns: get_i64(map, "target_turns", 32).max(8) as u32,
         synopsis: body.trim().to_string(),
     })
 }
