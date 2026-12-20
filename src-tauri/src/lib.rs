@@ -107,6 +107,7 @@ async fn choose_option(
         .lock()
         .await
         .choose_option(&save_id, &choice_id)
+        .await
         .map_err(map_err)
 }
 

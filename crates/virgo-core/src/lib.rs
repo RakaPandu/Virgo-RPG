@@ -271,7 +271,161 @@ impl VirgoEngine {
         self.build_snapshot(&save, &module, Vec::new())
     }
 
-    pub fn choose_option(
+    /// Full Online choice execution: validates API key, rolls checks & effects in Rust,
+    /// then invokes the live AI GM to weave an Elastic Spine novel-style narration.
+    pub async fn choose_option(
+        &mut self,
+        save_id: &str,
+        choice_id: &str,
+    ) -> Result<GameStateSnapshot, VirgoError> {
+        let config = self.db.load_config()?;
+        let has_key = match config.llm_provider {
+            crate::models::LlmProvider::Gemini => !config.gemini_api_key.trim().is_empty(),
+            crate::models::LlmProvider::OpenAiCompatible => !config.openai_base_url.trim().is_empty(),
+        };
+        if !has_key {
+            return Err(VirgoError::AiProvider(
+                "API key is missing. Open Settings to configure your AI Game Master.".to_string(),
+            ));
+        }
+
+        let mut save = self.db.load_save(save_id)?;
+        let module = self.get_module(&save.module_id)?;
+        let scene = module
+            .scenes
+            .get(&save.current_scene_id)
+            .cloned()
+            .ok_or_else(|| VirgoError::NotFound("Current scene missing".to_string()))?;
+
+        let choice = scene
+            .choices
+            .iter()
+            .find(|c| c.id == choice_id)
+            .ok_or_else(|| VirgoError::NotFound(format!("Choice '{choice_id}' not found")))?;
+
+        let (eff_stats, equip_bonuses, ac) =
+            compute_derived_stats(&save.character, &save.equipment, &module.items);
+
+        let mut dice_rolls = Vec::new();
+        let mut notes = apply_effects(
+            &choice.effects,
+            &mut save.character,
+            &mut save.inventory,
+            &mut save.flags,
+            &module,
+        );
+
+        let mut check_summary = String::new();
+        let next_scene_id = if let Some(check) = &choice.check {
+            let stat_mod = eff_stats.get_mod(check.stat);
+            let eq_b = equip_bonuses.get(&check.stat).copied().unwrap_or(0);
+            let roll = roll_d20_check(
+                &format!("{} Check", check.stat.as_str()),
+                stat_mod,
+                eq_b,
+                check.dc,
+                RollMode::Normal,
+            );
+            let passed = roll.success.unwrap_or(false);
+            check_summary = format!(
+                " [Dice Check: {} rolled {} vs DC {} -> {}]",
+                check.stat.as_str(),
+                roll.total,
+                check.dc,
+                if passed { "SUCCESS" } else { "FAILURE" }
+            );
+            dice_rolls.push(roll);
+
+            if passed {
+                notes.extend(apply_effects(
+                    &choice.on_success,
+                    &mut save.character,
+                    &mut save.inventory,
+                    &mut save.flags,
+                    &module,
+                ));
+                choice
+                    .success_scene
+                    .clone()
+                    .or_else(|| choice.next_scene.clone())
+                    .unwrap_or_else(|| save.current_scene_id.clone())
+            } else {
+                notes.extend(apply_effects(
+                    &choice.on_failure,
+                    &mut save.character,
+                    &mut save.inventory,
+                    &mut save.flags,
+                    &module,
+                ));
+                choice
+                    .failure_scene
+                    .clone()
+                    .or_else(|| choice.next_scene.clone())
+                    .unwrap_or_else(|| save.current_scene_id.clone())
+            }
+        } else {
+            choice
+                .next_scene
+                .clone()
+                .unwrap_or_else(|| save.current_scene_id.clone())
+        };
+
+        let _ = self.transition_scene(&mut save, &module, &next_scene_id, &mut notes)?;
+        let target_scene = module
+            .scenes
+            .get(&save.current_scene_id)
+            .cloned()
+            .ok_or_else(|| VirgoError::NotFound("Target scene missing".to_string()))?;
+
+        let recent_logs = self.db.list_turn_logs(&save.id, 6)?;
+        let sys_prompt = AiGmClient::build_system_prompt(
+            &module,
+            &target_scene,
+            &save.character,
+            &eff_stats,
+            ac,
+            &save.equipment,
+            &save.inventory,
+            &save.flags,
+        );
+        let action_prompt = format!(
+            "Player chose: \"{}\"{}. Outcomes already resolved by Rust: [{}]. \
+             Narrate the transition and this new scene beat in rich Elastic Spine novel style (3–5 paragraphs, 250–450 words), staying anchored to the blueprint and NPC voices.",
+            choice.label,
+            check_summary,
+            notes.join(" ")
+        );
+
+        let ai_resp = self
+            .ai_client
+            .run_turn(&config, &sys_prompt, &recent_logs, &action_prompt)
+            .await?;
+
+        self.db.save_game(&save)?;
+
+        let turn_num = self.db.next_turn_number(&save.id)?;
+        let full_narration = if notes.is_empty() {
+            ai_resp.narration
+        } else {
+            format!("{}\n\n{}", ai_resp.narration, notes.join(" "))
+        };
+        let log = TurnLogEntry {
+            id: Uuid::new_v4().to_string(),
+            turn_number: turn_num,
+            scene_id: save.current_scene_id.clone(),
+            player_action: choice.label.clone(),
+            narration: full_narration,
+            npc_dialogue: ai_resp.npc_dialogue,
+            dice_rolls: dice_rolls.clone(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        self.db.append_turn_log(&save.id, &log)?;
+
+        self.build_snapshot(&save, &module, dice_rolls)
+    }
+
+    /// Deterministic rule-only choice transition (used by automated tests).
+    pub fn choose_option_deterministic(
         &mut self,
         save_id: &str,
         choice_id: &str,
@@ -382,10 +536,13 @@ impl VirgoEngine {
         let mut save = self.db.load_save(save_id)?;
         let module = self.get_module(&save.module_id)?;
         let config = self.db.load_config()?;
-
-        if save.offline_mode {
-            return Err(VirgoError::RuleViolation(
-                "Switch to Online AI GM mode to submit free-text actions".to_string(),
+        let has_key = match config.llm_provider {
+            crate::models::LlmProvider::Gemini => !config.gemini_api_key.trim().is_empty(),
+            crate::models::LlmProvider::OpenAiCompatible => !config.openai_base_url.trim().is_empty(),
+        };
+        if !has_key {
+            return Err(VirgoError::AiProvider(
+                "API key is missing. Open Settings to configure your AI Game Master.".to_string(),
             ));
         }
 

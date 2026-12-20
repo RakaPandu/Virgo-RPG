@@ -53,7 +53,7 @@ fn full_playthrough_slice_updates_flags_gold_and_equipment() {
 
     // Choose bribe_guard (costs 10g, sets gate_bribed = true, faction_iron_trust = +1)
     let after_bribe = engine
-        .choose_option(&snap.save_id, "bribe_guard")
+        .choose_option_deterministic(&snap.save_id, "bribe_guard")
         .expect("choose bribe");
     assert_eq!(after_bribe.character.gold, 15);
     assert_eq!(after_bribe.current_scene.id, "ch01_courtyard");

@@ -168,27 +168,36 @@ impl AiGmClient {
             .map(|(k, v)| format!("{k}={v:?}"))
             .collect();
 
+        let npcs_summary: Vec<String> = module
+            .npcs
+            .values()
+            .map(|n| format!("{} ({}, {}): {}", n.name, n.role, n.initial_disposition, n.voice))
+            .collect();
+
         format!(
-            "You are the AI Game Master for the RPG module '{}' ({}).\n\
-             Tone & World Lore:\n{}\n\n\
-             Current Scene: {} ({})\nGM Notes: {}\nBase Narration: {}\n\n\
+            "You are the live AI Game Master for the RPG campaign '{}' ({}).\n\
+             World Lore & Tone:\n{}\n\n\
+             Key NPCs & Voices:\n{}\n\n\
+             Current Scene Spine: {} ({})\nGM Notes (Blueprint): {}\nScene Reference: {}\n\n\
              Player Character: {} ({}) | HP {}/{} | AC {} | Gold {}g\n\
              Stats: STR {} DEX {} CON {} INT {} WIS {} CHA {}\n\
-             Equipped: [{}]\nInventory: [{}]\nFlags: [{}]\n\n\
-             Allowed flag IDs: [{}]\nSuggested next scenes: [{}]\n\n\
-             STRICT RULES:
-             - Write immersive, novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (250–450 words)** per turn.
-             - Include sensory grounding (atmosphere, lighting, sound, texture), character movement, internal reaction, and natural NPC dialogue.
-             - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; pause only at a genuine dramatic turning point or meaningful choice.
-             - Return ONLY valid JSON matching:
+             Equipped: [{}]\nInventory: [{}]\nActive Flags: [{}]\n\n\
+             Allowed flag IDs: [{}]\nNext blueprint scenes: [{}]\n\n\
+             ELASTIC SPINE STORYTELLING RULES:\n\
+             - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, emotional nuance, and organic sub-scenes.\n\
+             - Stay anchored to the campaign's lore, NPC personalities, declared flags/items, and current chapter beat/direction.\n\
+             - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (250–450 words)** per turn.\n\
+             - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point or meaningful decision.\n\
+             - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls, combat, and state mutations.\n\
+             - Return ONLY valid JSON matching:\n\
                {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\"}}],\
                  \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":12,\"reason\":\"...\"}},\
                  \"proposed_effects\":[{{\"type\":\"set_flag|add_gold|add_hp|add_item|remove_item\",\"id\":\"...\",\"value\":...}}],\
-                 \"next_scene_id\":null or \"scene_id\"}}\n\
-             - Never invent undeclared flag IDs or item IDs. Rust validates and executes all rolls and mutations.",
+                 \"next_scene_id\":null or \"scene_id\"}}",
             module.manifest.title,
             module.manifest.genre,
-            module.world_lore.chars().take(1200).collect::<String>(),
+            module.world_lore.chars().take(1400).collect::<String>(),
+            npcs_summary.join("\n"),
             scene.title,
             scene.id,
             scene.gm_notes,

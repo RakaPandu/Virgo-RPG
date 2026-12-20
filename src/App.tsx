@@ -18,8 +18,6 @@ import {
   Swords,
   Trash2,
   User,
-  Wifi,
-  WifiOff,
   X,
 } from "lucide-react";
 import { api } from "./api";
@@ -73,6 +71,8 @@ export default function App() {
   const [sceneArtUrl, setSceneArtUrl] = useState<string | null>(null);
   const [diceModal, setDiceModal] = useState<DiceRollResult | null>(null);
   const [cacheBytes, setCacheBytes] = useState(0);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [lastRetry, setLastRetry] = useState<(() => Promise<void>) | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -235,11 +235,11 @@ export default function App() {
             snap={snap}
             busy={busy}
             sceneArtUrl={sceneArtUrl}
+            aiError={aiError}
             onBack={() => setScreen("library")}
-            onToggleOffline={async () => {
-              const s = await api.setOfflineMode(snap.save_id, !snap.offline_mode);
-              applySnapshot(s);
-            }}
+            onOpenSettings={openSettings}
+            onDismissError={() => setAiError(null)}
+            onRetry={lastRetry ? () => void lastRetry() : undefined}
             onGenerateArt={async () => {
               setBusy(true);
               try {
@@ -255,26 +255,38 @@ export default function App() {
               }
             }}
             onChoose={async (choiceId) => {
-              setBusy(true);
-              try {
-                const s = await api.chooseOption(snap.save_id, choiceId);
-                applySnapshot(s, true);
-              } catch (e) {
-                notify(String(e));
-              } finally {
-                setBusy(false);
-              }
+              const run = async () => {
+                setBusy(true);
+                setAiError(null);
+                try {
+                  const s = await api.chooseOption(snap.save_id, choiceId);
+                  setLastRetry(null);
+                  applySnapshot(s, true);
+                } catch (e) {
+                  setAiError(String(e));
+                  setLastRetry(() => run);
+                } finally {
+                  setBusy(false);
+                }
+              };
+              await run();
             }}
             onFreeText={async (text) => {
-              setBusy(true);
-              try {
-                const s = await api.submitFreeText(snap.save_id, text);
-                applySnapshot(s, true);
-              } catch (e) {
-                notify(String(e));
-              } finally {
-                setBusy(false);
-              }
+              const run = async () => {
+                setBusy(true);
+                setAiError(null);
+                try {
+                  const s = await api.submitFreeText(snap.save_id, text);
+                  setLastRetry(null);
+                  applySnapshot(s, true);
+                } catch (e) {
+                  setAiError(String(e));
+                  setLastRetry(() => run);
+                } finally {
+                  setBusy(false);
+                }
+              };
+              await run();
             }}
             onCombatAction={async (action, itemId) => {
               setBusy(true);
@@ -768,8 +780,11 @@ function PlayView({
   snap,
   busy,
   sceneArtUrl,
+  aiError,
   onBack,
-  onToggleOffline,
+  onOpenSettings,
+  onDismissError,
+  onRetry,
   onGenerateArt,
   onChoose,
   onFreeText,
@@ -778,8 +793,11 @@ function PlayView({
   snap: GameStateSnapshot;
   busy: boolean;
   sceneArtUrl: string | null;
+  aiError: string | null;
   onBack: () => void;
-  onToggleOffline: () => void;
+  onOpenSettings: () => void;
+  onDismissError: () => void;
+  onRetry?: () => void;
   onGenerateArt: () => void;
   onChoose: (choiceId: string) => void;
   onFreeText: (text: string) => void;
@@ -790,7 +808,7 @@ function PlayView({
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
-      {/* Aligned Sticky Header (matches Stitch fix) */}
+      {/* Aligned Sticky Header (Full Online AI GM) */}
       <header className="sticky top-0 z-20 bg-[#110E08]/95 backdrop-blur border-b border-[#4E4637]/60 px-3 py-2.5 space-y-2">
         <div className="flex items-center justify-between gap-2.5">
           <button
@@ -804,15 +822,11 @@ function PlayView({
             {snap.current_scene.chapter || snap.current_scene.title}
           </span>
           <button
-            onClick={onToggleOffline}
-            className={`shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${
-              snap.offline_mode
-                ? "bg-[#231F19] border-[#4E4637] text-[#9B8F7E]"
-                : "bg-[#2E2923] border-[#F2C36B]/70 text-[#F2C36B]"
-            }`}
+            onClick={onOpenSettings}
+            className="shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#2E2923] border-[#F2C36B]/70 text-[#F2C36B]"
           >
-            {snap.offline_mode ? <WifiOff className="w-3 h-3" /> : <Wifi className="w-3 h-3" />}
-            {snap.offline_mode ? "Offline" : "Online AI GM"}
+            <Sparkles className="w-3 h-3" />
+            AI GM
           </button>
         </div>
 
@@ -905,6 +919,35 @@ function PlayView({
         ))}
       </div>
 
+      {/* AI Error Banner (Full Online — no silent downgrade) */}
+      {aiError && (
+        <div className="bg-[#93000A]/35 border-b border-[#FFB4AB]/50 px-3 py-2 space-y-1.5 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-[#FFDAD6] leading-snug">{aiError}</span>
+            <button onClick={onDismissError} className="text-[#FFB4AB] shrink-0">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex gap-2">
+            {onRetry && (
+              <button
+                disabled={busy}
+                onClick={onRetry}
+                className="px-2.5 py-1 rounded bg-[#F2C36B] text-[#412D00] font-bold"
+              >
+                Retry
+              </button>
+            )}
+            <button
+              onClick={onOpenSettings}
+              className="px-2.5 py-1 rounded bg-[#231F19] border border-[#4E4637] text-[#EAE1D7] font-bold"
+            >
+              Open Settings
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bottom Action Dock */}
       <div className="bg-[#110E08] border-t border-[#4E4637]/60 p-3 space-y-2">
         {snap.active_combat ? (
@@ -957,7 +1000,7 @@ function PlayView({
           </div>
         )}
 
-        {!snap.offline_mode && !snap.active_combat && (
+        {!snap.active_combat && (
           <div className="space-y-1.5 pt-1">
             <button
               disabled={busy}
@@ -968,7 +1011,7 @@ function PlayView({
               }
               className="w-full py-2 rounded-lg bg-[#2E2923] border border-[#F2C36B]/70 text-xs font-bold text-[#F2C36B] hover:brightness-110 disabled:opacity-40"
             >
-              Continue Story →
+              {busy ? "AI GM is writing..." : "Continue Story →"}
             </button>
             <form
               className="flex items-center gap-2"
@@ -1572,19 +1615,6 @@ function SettingsView({
         >
           Clear Image Cache ({(cacheBytes / (1024 * 1024)).toFixed(1)} MB)
         </button>
-      </div>
-
-      {/* Gameplay Defaults */}
-      <div className="rounded-xl bg-[#1F1B15] border border-[#4E4637] p-4 space-y-3">
-        <label className="flex items-center justify-between text-xs font-bold text-[#EAE1D7]">
-          <span>Offline Mode by Default</span>
-          <input
-            type="checkbox"
-            checked={draft.offline_mode_default}
-            onChange={(e) => setDraft({ ...draft, offline_mode_default: e.target.checked })}
-            className="accent-[#F2C36B]"
-          />
-        </label>
       </div>
 
       <button
