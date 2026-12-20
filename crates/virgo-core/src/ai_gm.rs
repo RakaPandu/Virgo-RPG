@@ -247,7 +247,7 @@ impl AiGmClient {
         player_action: &str,
     ) -> Result<AiGmResponse, VirgoError> {
         let mut history = String::new();
-        for log in recent_logs.iter().rev().take(6).rev() {
+        for log in recent_logs.iter().rev().take(12).rev() {
             history.push_str(&format!(
                 "Player: {}\nGM: {}\n",
                 log.player_action, log.narration

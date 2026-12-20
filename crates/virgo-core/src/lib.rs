@@ -407,7 +407,7 @@ impl VirgoEngine {
             .cloned()
             .ok_or_else(|| VirgoError::NotFound("Target scene missing".to_string()))?;
 
-        let recent_logs = self.db.list_turn_logs(&save.id, 6)?;
+        let recent_logs = self.db.list_turn_logs(&save.id, 12)?;
         let sys_prompt = AiGmClient::build_system_prompt(
             &module,
             &target_scene,
@@ -598,7 +598,7 @@ impl VirgoEngine {
 
         let (eff_stats, equip_bonuses, ac) =
             compute_derived_stats(&save.character, &save.equipment, &module.items);
-        let recent_logs = self.db.list_turn_logs(&save.id, 6)?;
+        let recent_logs = self.db.list_turn_logs(&save.id, 12)?;
         let turn_num = self.db.next_turn_number(&save.id)?;
         let arc_phase = StoryArcPhase::from_progress(turn_num, module.manifest.target_turns);
         let sys_prompt = AiGmClient::build_system_prompt(
