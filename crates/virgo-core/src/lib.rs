@@ -65,6 +65,56 @@ impl VirgoEngine {
         })
     }
 
+    pub fn import_zip_bytes(&mut self, bytes: &[u8]) -> Result<ImportResult, VirgoError> {
+        let tmp_dir = self
+            .data_dir
+            .join(format!("_import_{}", Uuid::new_v4().simple()));
+        cartridge::extract_zip_bytes(bytes, &tmp_dir)?;
+
+        let root_dir = find_manifest_root(&tmp_dir).unwrap_or_else(|| tmp_dir.clone());
+        let (module, issues) = match load_module_from_dir(&root_dir) {
+            Ok(res) => res,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return Err(e);
+            }
+        };
+
+        let fix_prompt = if issues.is_empty() {
+            None
+        } else {
+            Some(cartridge::format_gemini_fix_prompt(&issues))
+        };
+
+        let dest = self.modules_dir.join(&module.manifest.id);
+        if dest.exists() {
+            let _ = std::fs::remove_dir_all(&dest);
+        }
+        std::fs::rename(&root_dir, &dest).or_else(|_| copy_dir_all(&root_dir, &dest))?;
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        self.db.upsert_module(
+            &module.manifest.id,
+            &module.manifest.title,
+            &module.manifest.version,
+            &module.manifest.author,
+            &module.manifest.genre,
+            &module.manifest.accent_color,
+            &module.manifest.synopsis,
+            &dest.to_string_lossy(),
+        )?;
+        let id = module.manifest.id.clone();
+        let title = module.manifest.title.clone();
+        self.module_cache.insert(id.clone(), module);
+
+        Ok(ImportResult {
+            module_id: id,
+            title,
+            issues,
+            gemini_fix_prompt: fix_prompt,
+        })
+    }
+
     pub fn import_zip(&mut self, zip_path: &Path) -> Result<ImportResult, VirgoError> {
         let tmp_dir = self
             .data_dir

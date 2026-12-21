@@ -13,6 +13,8 @@ import type {
 export const api = {
   listModules: () => invoke<ModuleSummary[]>("list_modules"),
   getModule: (moduleId: string) => invoke<StoryModule>("get_module", { moduleId }),
+  importZipBase64: (dataBase64: string) =>
+    invoke<ImportResult>("import_zip_base64", { dataBase64 }),
   importZipModule: (path: string) => invoke<ImportResult>("import_zip_module", { path }),
   listSaves: (moduleId: string) => invoke<SaveSummary[]>("list_saves", { moduleId }),
   startNewGame: (

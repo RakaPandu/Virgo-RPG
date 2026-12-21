@@ -971,6 +971,33 @@ pub fn load_module_from_dir(dir: &Path) -> Result<(StoryModule, Vec<ValidationIs
     Ok((module, issues))
 }
 
+/// Extracts a `.zip` story pack from raw in-memory bytes safely (preventing Zip Slip).
+/// Used on Android where file pickers return `content://` URIs rather than filesystem paths.
+pub fn extract_zip_bytes(bytes: &[u8], dest_dir: &Path) -> Result<(), VirgoError> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(cursor)?;
+    fs::create_dir_all(dest_dir)?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let Some(safe_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let out_path = dest_dir.join(safe_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut buf = Vec::new();
+            entry.read_to_end(&mut buf)?;
+            fs::write(&out_path, buf)?;
+        }
+    }
+    Ok(())
+}
+
 /// Extracts a `.zip` story pack into `dest_dir` safely (preventing Zip Slip path traversal).
 pub fn extract_zip_module(zip_path: &Path, dest_dir: &Path) -> Result<(), VirgoError> {
     let file = fs::File::open(zip_path)?;

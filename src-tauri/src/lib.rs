@@ -36,6 +36,23 @@ async fn get_module(
 }
 
 #[tauri::command]
+async fn import_zip_base64(
+    state: State<'_, AppState>,
+    data_base64: String,
+) -> Result<ImportResult, String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(map_err)?;
+    state
+        .engine
+        .lock()
+        .await
+        .import_zip_bytes(&bytes)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn import_zip_module(
     state: State<'_, AppState>,
     path: String,
@@ -384,6 +401,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_modules,
             get_module,
+            import_zip_base64,
             import_zip_module,
             list_saves,
             start_new_game,

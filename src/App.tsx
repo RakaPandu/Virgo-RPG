@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import React, { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
@@ -128,26 +127,38 @@ export default function App() {
     }
   };
 
-  const handleImportZip = async () => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImportZip = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleZipFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
     try {
-      const selected = await open({
-        multiple: false,
-        filters: [{ name: "Virgo Story Pack", extensions: ["zip"] }],
-      });
-      if (!selected || Array.isArray(selected)) return;
-      setBusy(true);
-      const res = await api.importZipModule(selected);
+      const buf = new Uint8Array(await file.arrayBuffer());
+      // Chunked base64 conversion to avoid call-stack limits on large ZIPs.
+      const chunkSize = 0x8000;
+      let binary = "";
+      for (let i = 0; i < buf.length; i += chunkSize) {
+        binary += String.fromCharCode(...buf.subarray(i, i + chunkSize));
+      }
+      const b64 = btoa(binary);
+      const res = await api.importZipBase64(b64);
       await refreshLibrary();
       if (res.issues.length > 0) {
-        notify(`Imported "${res.title}" with ${res.issues.length} validation warning(s).`);
+        notify(`Imported "${res.title}" with ${res.issues.length} warning(s).`);
         if (res.gemini_fix_prompt) {
           await navigator.clipboard?.writeText(res.gemini_fix_prompt);
         }
       } else {
         notify(`Imported "${res.title}" cleanly!`);
       }
-    } catch (e) {
-      notify(`Import failed: ${e}`);
+    } catch (err) {
+      notify(`Import failed: ${err}`);
     } finally {
       setBusy(false);
     }
@@ -173,6 +184,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-[430px] mx-auto bg-[#16130D] text-[#EAE1D7] flex flex-col relative shadow-2xl border-x border-[#4E4637]/30">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        onChange={handleZipFileSelected}
+        className="hidden"
+      />
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {screen === "library" && (
