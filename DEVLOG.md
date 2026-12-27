@@ -34,12 +34,19 @@
 ### Verification
 - `cargo test` (`virgo-core` unit tests): **5/5 passed**
 - `cargo test --test engine_tests`: **2/2 passed** (`ashfall-citadel` validates with 0 issues)
-- `npm run build` (`tsc && vite build`): **passed** (`dist/assets/index-D361vKRo.js`)
+- `npm run build` (`tsc && vite build`): **passed**
 - `cargo check -p virgo-app`: **passed** (0 errors, 0 warnings)
-- `npx tauri android build --apk --debug --target aarch64`: **passed** (`app-universal-debug.apk`, 188.47 MB debug build)
+- `besi-rongsokan-langit-besi.zip` validation: **0 issues**
+- `npx tauri android build --apk --target aarch64`: **passed** (`Virgo-RPG-v0.1.0-arm64-release.apk`, **12.57 MB** — reduced 93.4% from 188.47 MB debug build via LTO, `opt-level = "z"`, strip, and R8)
+
+### Additional v0.1.0 Fixes & Features
+- **Full Online Elastic Spine AI GM:** All actions (choices, `Continue Story ->`, free-text) flow through the live AI GM with novel-style 3–5 paragraph pacing (`maxOutputTokens: 4096`, 12-turn rolling history window).
+- **AI-Generated Dynamic Choices & Soft Arc Pacing:** Contextual choices every turn with DC/combat/item/ending badges; 4-act soft arc pacing (`target_turns: 100` default) and Epilogue / Post-Game modal.
+- **7-Expression Female Main NPC Portraits & Rarity-Based Item Art:** `neutral`, `happy`, `angry`, `sad`, `surprised`, `blushing`, `smug` auto-switched by AI `emotion`, stock portraits for minor NPCs, and stock icons for `common`/`uncommon` gear.
+- **HP 0 Defeat Recovery:** Auto-checkpoints before scene transitions/combat with `Reload Last Checkpoint` or `Survive with a Price` (50% HP, -20% Gold).
+- **Android Hardening:** Disabled WebView zoom, applied native `WindowInsetsCompat` system bar/cutout padding, embedded starter campaign via `include_bytes!`, applied Virgo adaptive launcher icons (`#16130D`), and fixed Android `content://` URI `.zip` import via WebView file bytes + `import_zip_base64`.
+- **Authoring Docs:** Added `VIRGO.md` and `StoryGenerator.md` (Gemini Gem ready).
 
 ### Next Planned Milestones
-- Build signed, minified **release** APK/AAB for compact daily installation (~15-25 MB target).
-- Add item & NPC portrait resolution alongside scene and background art.
-- Expand Journal with branch replay / save-slot duplication UI.
+- Add item & NPC portrait resolution polish and branch-save replay UI.
 - Add automated GitHub Actions CI for `cargo test` and `npm run build`.
