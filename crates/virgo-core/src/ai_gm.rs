@@ -148,6 +148,7 @@ impl AiGmClient {
         equipment: &BTreeMap<EquipmentSlot, String>,
         inventory: &[InventoryEntry],
         flags: &BTreeMap<String, FlagValue>,
+        pinned_memories: &[String],
         turn_number: u32,
         arc_phase: StoryArcPhase,
     ) -> String {
@@ -174,6 +175,14 @@ impl AiGmClient {
             .values()
             .map(|n| format!("{} ({}, {}): {}", n.name, n.role, n.initial_disposition, n.voice))
             .collect();
+        let pins_block = if pinned_memories.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nPINNED KEY MEMORIES (ALWAYS HONOR & CALLBACK):\n- {}\n",
+                pinned_memories.join("\n- ")
+            )
+        };
 
         let arc_guidance = match arc_phase {
             StoryArcPhase::Setup => "ARC PHASE: SETUP — Take your time. Establish atmosphere, character dynamics, quiet moments, and early mysteries naturally. Do NOT rush toward conflict resolution.",
@@ -190,7 +199,7 @@ impl AiGmClient {
              Story Progress: Turn {} / ~{} soft target\n{}\n\n\
              Player Character: {} ({}) | HP {}/{} | AC {} | Gold {}g\n\
              Stats: STR {} DEX {} CON {} INT {} WIS {} CHA {}\n\
-             Equipped: [{}]\nInventory: [{}]\nActive Flags: [{}]\n\n\
+             Equipped: [{}]\nInventory: [{}]\nActive Flags: [{}]\n{}\n\
              Allowed flag IDs: [{}]\nNext blueprint scenes: [{}]\n\n\
              ELASTIC SPINE STORYTELLING RULES:\n\
              - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, combat skills, tactical maneuvers, and organic sub-scenes.\n\
@@ -236,6 +245,7 @@ impl AiGmClient {
             gear.join(", "),
             inv.join(", "),
             active_flags.join(", "),
+            pins_block,
             valid_flags.join(", "),
             valid_scenes.join(", "),
         )

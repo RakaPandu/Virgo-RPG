@@ -47,6 +47,24 @@ export const api = {
     invoke<GameStateSnapshot>("dismiss_ending", { saveId }),
   reloadCheckpoint: (saveId: string) =>
     invoke<GameStateSnapshot>("reload_checkpoint", { saveId }),
+  togglePinMemory: (saveId: string, text: string) =>
+    invoke<GameStateSnapshot>("toggle_pin_memory", { saveId, text }),
+  spendHeroPointReroll: (
+    saveId: string,
+    statLabel: string,
+    statMod: number,
+    equipBonus: number,
+    targetDc: number,
+  ) =>
+    invoke<GameStateSnapshot>("spend_hero_point_reroll", {
+      saveId,
+      statLabel,
+      statMod,
+      equipBonus,
+      targetDc,
+    }),
+  forkSave: (sourceSaveId: string, newSlotName: string) =>
+    invoke<string>("fork_save", { sourceSaveId, newSlotName }),
   surviveWithPrice: (saveId: string) =>
     invoke<GameStateSnapshot>("survive_with_price", { saveId }),
   setOfflineMode: (saveId: string, offline: boolean) =>

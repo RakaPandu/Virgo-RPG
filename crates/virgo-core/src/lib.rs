@@ -298,6 +298,8 @@ impl VirgoEngine {
             dynamic_choices: Vec::new(),
             ending_reached: None,
             checkpoint_json: None,
+            hero_points: 3,
+            pinned_memories: Vec::new(),
             offline_mode: config.offline_mode_default,
             updated_at: Utc::now().to_rfc3339(),
         };
@@ -457,6 +459,7 @@ impl VirgoEngine {
             &save.equipment,
             &save.inventory,
             &save.flags,
+            &save.pinned_memories,
             turn_num,
             arc_phase,
         );
@@ -650,6 +653,7 @@ impl VirgoEngine {
             &save.equipment,
             &save.inventory,
             &save.flags,
+            &save.pinned_memories,
             turn_num,
             arc_phase,
         );
@@ -915,6 +919,62 @@ impl VirgoEngine {
         self.build_snapshot(&save, &module, roll_opt.into_iter().collect())
     }
 
+    pub fn toggle_pin_memory(
+        &mut self,
+        save_id: &str,
+        text: &str,
+    ) -> Result<GameStateSnapshot, VirgoError> {
+        let mut save = self.db.load_save(save_id)?;
+        let module = self.get_module(&save.module_id)?;
+        let snippet: String = text.trim().chars().take(240).collect();
+        if snippet.is_empty() {
+            return self.build_snapshot(&save, &module, Vec::new());
+        }
+        if let Some(pos) = save.pinned_memories.iter().position(|p| p == &snippet) {
+            save.pinned_memories.remove(pos);
+        } else {
+            if save.pinned_memories.len() >= 6 {
+                save.pinned_memories.remove(0);
+            }
+            save.pinned_memories.push(snippet);
+        }
+        self.db.save_game(&save)?;
+        self.build_snapshot(&save, &module, Vec::new())
+    }
+
+    pub fn spend_hero_point_reroll(
+        &mut self,
+        save_id: &str,
+        stat_label: &str,
+        stat_mod: i32,
+        equip_bonus: i32,
+        target_dc: i32,
+    ) -> Result<GameStateSnapshot, VirgoError> {
+        let mut save = self.db.load_save(save_id)?;
+        let module = self.get_module(&save.module_id)?;
+        if save.hero_points == 0 {
+            return Err(VirgoError::RuleViolation("No Hero Points left!".to_string()));
+        }
+        save.hero_points -= 1;
+        let roll = roll_d20_check(
+            stat_label,
+            stat_mod,
+            equip_bonus,
+            target_dc.clamp(6, 14),
+            RollMode::Advantage,
+        );
+        self.db.save_game(&save)?;
+        self.build_snapshot(&save, &module, vec![roll])
+    }
+
+    pub fn fork_save(
+        &self,
+        source_save_id: &str,
+        new_slot_name: &str,
+    ) -> Result<String, VirgoError> {
+        self.db.duplicate_save(source_save_id, new_slot_name)
+    }
+
     pub fn dismiss_ending(&mut self, save_id: &str) -> Result<GameStateSnapshot, VirgoError> {
         let mut save = self.db.load_save(save_id)?;
         let module = self.get_module(&save.module_id)?;
@@ -1108,6 +1168,8 @@ impl VirgoEngine {
             target_turns: module.manifest.target_turns,
             ending_reached: save.ending_reached.clone(),
             has_checkpoint: save.checkpoint_json.is_some(),
+            hero_points: save.hero_points,
+            pinned_memories: save.pinned_memories.clone(),
             active_combat: save.combat.clone(),
             last_dice_rolls,
             recent_logs,

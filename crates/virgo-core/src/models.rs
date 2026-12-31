@@ -654,6 +654,10 @@ pub struct GameStateSnapshot {
     pub ending_reached: Option<EndingSummary>,
     #[serde(default)]
     pub has_checkpoint: bool,
+    #[serde(default)]
+    pub hero_points: u32,
+    #[serde(default)]
+    pub pinned_memories: Vec<String>,
     pub active_combat: Option<CombatState>,
     pub last_dice_rolls: Vec<DiceRollResult>,
     pub recent_logs: Vec<TurnLogEntry>,

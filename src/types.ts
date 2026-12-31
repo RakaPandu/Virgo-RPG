@@ -231,6 +231,8 @@ export interface GameStateSnapshot {
   target_turns: number;
   ending_reached: EndingSummary | null;
   has_checkpoint: boolean;
+  hero_points: number;
+  pinned_memories: string[];
   active_combat: CombatState | null;
   last_dice_rolls: DiceRollResult[];
   recent_logs: TurnLogEntry[];

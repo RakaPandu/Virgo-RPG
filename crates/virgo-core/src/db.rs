@@ -22,6 +22,8 @@ pub struct StoredSave {
     pub dynamic_choices: Vec<DynamicChoice>,
     pub ending_reached: Option<EndingSummary>,
     pub checkpoint_json: Option<String>,
+    pub hero_points: u32,
+    pub pinned_memories: Vec<String>,
     pub offline_mode: bool,
     pub updated_at: String,
 }
@@ -113,6 +115,14 @@ impl Database {
         let _ = self
             .conn
             .execute("ALTER TABLE saves ADD COLUMN checkpoint_json TEXT", []);
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN hero_points INTEGER NOT NULL DEFAULT 3",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN pinned_memories_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
         Ok(())
     }
 
@@ -199,11 +209,12 @@ impl Database {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
+        let pinned_json = serde_json::to_string(&save.pinned_memories)?;
         let now = Utc::now().to_rfc3339();
 
         self.conn.execute(
-            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, offline_mode, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, hero_points, pinned_memories_json, offline_mode, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(id) DO UPDATE SET
                slot_name = excluded.slot_name,
                character_json = excluded.character_json,
@@ -215,6 +226,8 @@ impl Database {
                dynamic_choices_json = excluded.dynamic_choices_json,
                ending_json = excluded.ending_json,
                checkpoint_json = excluded.checkpoint_json,
+               hero_points = excluded.hero_points,
+               pinned_memories_json = excluded.pinned_memories_json,
                offline_mode = excluded.offline_mode,
                updated_at = excluded.updated_at",
             params![
@@ -230,6 +243,8 @@ impl Database {
                 dynamic_choices_json,
                 ending_json,
                 save.checkpoint_json,
+                save.hero_points as i64,
+                pinned_json,
                 if save.offline_mode { 1 } else { 0 },
                 now
             ],
@@ -241,7 +256,7 @@ impl Database {
         let row = self
             .conn
             .query_row(
-                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, offline_mode, updated_at
+                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, hero_points, pinned_memories_json, offline_mode, updated_at
                  FROM saves WHERE id = ?1",
                 params![save_id],
                 |r| {
@@ -258,8 +273,10 @@ impl Database {
                         r.get::<_, String>(9)?,
                         r.get::<_, Option<String>>(10)?,
                         r.get::<_, Option<String>>(11)?,
-                        r.get::<_, i32>(12)?,
+                        r.get::<_, i64>(12)?,
                         r.get::<_, String>(13)?,
+                        r.get::<_, i32>(14)?,
+                        r.get::<_, String>(15)?,
                     ))
                 },
             )
@@ -278,8 +295,10 @@ impl Database {
             dynamic_choices: serde_json::from_str(&row.9).unwrap_or_default(),
             ending_reached: row.10.and_then(|s| serde_json::from_str(&s).ok()),
             checkpoint_json: row.11,
-            offline_mode: row.12 != 0,
-            updated_at: row.13,
+            hero_points: row.12.max(0) as u32,
+            pinned_memories: serde_json::from_str(&row.13).unwrap_or_default(),
+            offline_mode: row.14 != 0,
+            updated_at: row.15,
         })
     }
 

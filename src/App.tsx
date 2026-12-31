@@ -7,7 +7,9 @@ import {
   Coins,
   Copy,
   Dices,
+  GitFork,
   Lock,
+  Pin,
   Plus,
   ScrollText,
   Send,
@@ -20,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { fx } from "./fx";
 import { GEMINI_PROMPT_1, GEMINI_PROMPT_2, ZIP_CHECKLIST_TREE } from "./prompts";
 import {
   statMod,
@@ -72,6 +75,7 @@ export default function App() {
   const [cacheBytes, setCacheBytes] = useState(0);
   const [aiError, setAiError] = useState<string | null>(null);
   const [lastRetry, setLastRetry] = useState<(() => Promise<void>) | null>(null);
+  const [flash, setFlash] = useState<"gold" | "crimson" | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -167,7 +171,21 @@ export default function App() {
   const applySnapshot = (next: GameStateSnapshot, showRoll = false) => {
     setSnap(next);
     if (showRoll && next.last_dice_rolls.length > 0) {
-      setDiceModal(next.last_dice_rolls[0]);
+      const r = next.last_dice_rolls[0];
+      setDiceModal(r);
+      if (r.is_nat_20) {
+        fx.crit();
+        setFlash("gold");
+        setTimeout(() => setFlash(null), 500);
+      } else if (r.success === true) {
+        fx.success();
+      } else if (r.partial_success) {
+        fx.partial();
+      } else if (r.success === false) {
+        fx.fail();
+        setFlash("crimson");
+        setTimeout(() => setFlash(null), 450);
+      }
     }
   };
 
@@ -183,7 +201,15 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen w-full max-w-[430px] mx-auto bg-[#16130D] text-[#EAE1D7] flex flex-col relative shadow-2xl border-x border-[#4E4637]/30">
+    <div
+      className={`min-h-screen w-full max-w-[430px] mx-auto bg-[#16130D] text-[#EAE1D7] flex flex-col relative shadow-2xl border-x border-[#4E4637]/30 transition-shadow duration-300 ${
+        flash === "gold"
+          ? "ring-2 ring-inset ring-[#F2C36B]"
+          : flash === "crimson"
+            ? "ring-2 ring-inset ring-[#FFB4AB]"
+            : ""
+      }`}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -244,6 +270,11 @@ export default function App() {
             onDeleteSave={async (saveId) => {
               await api.deleteSave(saveId);
               setSaves(await api.listSaves(activeModule.manifest.id));
+            }}
+            onForkSave={async (s) => {
+              await api.forkSave(s.id, `${s.character_name} — Fork`);
+              setSaves(await api.listSaves(activeModule.manifest.id));
+              notify(`Forked save "${s.character_name}".`);
             }}
           />
         )}
@@ -306,6 +337,16 @@ export default function App() {
                 }
               };
               await run();
+            }}
+            onTogglePin={async (text) => {
+              try {
+                const s = await api.togglePinMemory(snap.save_id, text);
+                setSnap(s);
+                fx.pin();
+                notify("Memory pin updated.");
+              } catch (e) {
+                notify(String(e));
+              }
             }}
             onCombatAction={async (action, itemId) => {
               setBusy(true);
@@ -465,6 +506,31 @@ export default function App() {
                     : "Failed"}
               </div>
             )}
+            {!diceModal.is_nat_20 &&
+              !diceModal.success &&
+              diceModal.target_dc !== null &&
+              snap &&
+              snap.hero_points > 0 && (
+                <button
+                  onClick={async () => {
+                    try {
+                      const next = await api.spendHeroPointReroll(
+                        snap.save_id,
+                        diceModal.label,
+                        diceModal.stat_modifier,
+                        diceModal.equip_bonus,
+                        diceModal.target_dc!,
+                      );
+                      applySnapshot(next, true);
+                    } catch (e) {
+                      notify(String(e));
+                    }
+                  }}
+                  className="w-full py-2 mb-2 rounded-lg bg-[#2E2923] border border-[#F2C36B] text-[#F2C36B] font-bold text-xs"
+                >
+                  Reroll with Advantage (1 Hero Point · {snap.hero_points} left)
+                </button>
+              )}
             <button
               className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
               onClick={() => setDiceModal(null)}
@@ -759,6 +825,7 @@ function CharacterSetupView({
   onStart,
   onLoadSave,
   onDeleteSave,
+  onForkSave,
 }: {
   module: StoryModule;
   saves: SaveSummary[];
@@ -767,6 +834,7 @@ function CharacterSetupView({
   onStart: (bgId: string, name: string) => void;
   onLoadSave: (saveId: string) => void;
   onDeleteSave: (saveId: string) => void;
+  onForkSave: (save: SaveSummary) => void;
 }) {
   const [tab, setTab] = useState<"new" | "saves">(saves.length > 0 ? "saves" : "new");
   const [selectedBg, setSelectedBg] = useState(module.backgrounds[0]?.id ?? "");
@@ -909,6 +977,13 @@ function CharacterSetupView({
                   </div>
                 </button>
                 <button
+                  onClick={() => onForkSave(s)}
+                  className="p-2 text-[#DCC399] hover:text-[#F2C36B]"
+                  title="Fork Save (What If?)"
+                >
+                  <GitFork className="w-4 h-4" />
+                </button>
+                <button
                   onClick={() => onDeleteSave(s.id)}
                   className="p-2 text-[#9B8F7E] hover:text-[#FFB4AB]"
                 >
@@ -936,6 +1011,7 @@ function PlayView({
   onGenerateArt,
   onChoose,
   onFreeText,
+  onTogglePin,
   onCombatAction,
 }: {
   snap: GameStateSnapshot;
@@ -950,6 +1026,7 @@ function PlayView({
   onGenerateArt: () => void;
   onChoose: (choiceId: string) => void;
   onFreeText: (text: string) => void;
+  onTogglePin: (text: string) => void;
   onCombatAction: (action: "attack" | "flee" | "use_item", itemId?: string) => void;
 }) {
   const [freeText, setFreeText] = useState("");
@@ -1050,6 +1127,12 @@ function PlayView({
             <Coins className="w-3.5 h-3.5" /> {snap.character.gold}g
           </span>
           <span
+            className="px-1.5 py-0.5 rounded bg-[#231F19] border border-[#F2C36B]/40 text-[#F2C36B] text-[10px] font-bold shrink-0"
+            title="Hero Points (Reroll failed checks with Advantage)"
+          >
+            ★ {snap.hero_points}
+          </span>
+          <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
               snap.arc_phase === "finale"
                 ? "bg-[#F2C36B]/25 text-[#F2C36B] border border-[#F2C36B]/50"
@@ -1124,9 +1207,24 @@ function PlayView({
                   : ""}
               </div>
             ))}
-            <p className="font-serif text-[15px] leading-[1.78] text-[#EAE1D7] whitespace-pre-line">
-              {log.narration}
-            </p>
+            <div className="relative group">
+              <p className="font-serif text-[15px] leading-[1.78] text-[#EAE1D7] whitespace-pre-line">
+                {log.narration}
+              </p>
+              <button
+                onClick={() => onTogglePin(log.narration)}
+                className={`mt-1 inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border ${
+                  snap.pinned_memories.some((p) => log.narration.startsWith(p.slice(0, 40)))
+                    ? "bg-[#F2C36B]/20 border-[#F2C36B]/60 text-[#F2C36B]"
+                    : "bg-[#110E08] border-[#4E4637]/60 text-[#9B8F7E]"
+                }`}
+              >
+                <Pin className="w-2.5 h-2.5" />
+                {snap.pinned_memories.some((p) => log.narration.startsWith(p.slice(0, 40)))
+                  ? "Pinned"
+                  : "Pin Memory"}
+              </button>
+            </div>
             {log.npc_dialogue.map((d, i) => {
               const avatar = findNpcPortrait(d.speaker, d.emotion);
               return (
@@ -1578,6 +1676,26 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
 
       <section className="space-y-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
+          Pinned Key Memories ({snap.pinned_memories.length}/6)
+        </h2>
+        {snap.pinned_memories.length === 0 ? (
+          <p className="text-xs text-[#9B8F7E]">
+            Pin important scenes in Play View so the AI GM never forgets promises or key events.
+          </p>
+        ) : (
+          snap.pinned_memories.map((mem, idx) => (
+            <div
+              key={idx}
+              className="rounded-lg bg-[#110E08] border border-[#F2C36B]/40 px-3 py-2 text-xs text-[#DCC399] line-clamp-2"
+            >
+              📌 {mem}
+            </div>
+          ))
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
           Discovered Flags & Factions
         </h2>
         {snap.visible_flags.map((f) => (
@@ -1630,6 +1748,41 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
                     <div className="text-[11px] text-[#F2C36B]">{n.initial_disposition}</div>
                   </div>
                 </div>
+                {(() => {
+                  const bondFlag = snap.visible_flags.find((f) => {
+                    const id = f.id.toLowerCase();
+                    return (
+                      f.flag_type === "number" &&
+                      (id.includes(`trust_${n.id}`) ||
+                        id.includes(`bond_${n.id}`) ||
+                        id.includes(n.id.toLowerCase()))
+                    );
+                  });
+                  if (!bondFlag) return null;
+                  const val = Number(bondFlag.value.value) || 0;
+                  const pct = Math.max(0, Math.min(100, ((val + 2) / 10) * 100));
+                  const tier =
+                    val >= 6
+                      ? "Devoted"
+                      : val >= 4
+                        ? "Close"
+                        : val >= 2
+                          ? "Ally"
+                          : val >= 0
+                            ? "Neutral"
+                            : "Wary";
+                  return (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono text-[#DCC399]">
+                        <span>{tier}</span>
+                        <span>{val >= 0 ? `+${val}` : val}</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#110E08] overflow-hidden">
+                        <div className="h-full bg-[#F2C36B]" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div className="text-[11px] text-[#9B8F7E] truncate">{n.role}</div>
                 {!npcPortraits[n.id] && (
                   <button

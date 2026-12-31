@@ -227,6 +227,51 @@ async fn reload_checkpoint(
 }
 
 #[tauri::command]
+async fn toggle_pin_memory(
+    state: State<'_, AppState>,
+    save_id: String,
+    text: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .toggle_pin_memory(&save_id, &text)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn spend_hero_point_reroll(
+    state: State<'_, AppState>,
+    save_id: String,
+    stat_label: String,
+    stat_mod: i32,
+    equip_bonus: i32,
+    target_dc: i32,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .spend_hero_point_reroll(&save_id, &stat_label, stat_mod, equip_bonus, target_dc)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn fork_save(
+    state: State<'_, AppState>,
+    source_save_id: String,
+    new_slot_name: String,
+) -> Result<String, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .fork_save(&source_save_id, &new_slot_name)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn survive_with_price(
     state: State<'_, AppState>,
     save_id: String,
@@ -415,6 +460,9 @@ pub fn run() {
             use_item,
             dismiss_ending,
             reload_checkpoint,
+            toggle_pin_memory,
+            spend_hero_point_reroll,
+            fork_save,
             survive_with_price,
             set_offline_mode,
             get_config,
