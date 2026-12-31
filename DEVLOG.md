@@ -1,5 +1,18 @@
 # Virgo — Development Log
 
+## v0.2.0 — 2026-12-31
+
+### Dual-Mode (`combat` + `narrative`), Economy, Leveling & Balance
+- **Dual-Mode Manifest & Dynamic Labels:** Added `mode` (`"combat"` | `"narrative"`), `hp_label` (`HP` / `Composure` / `Energy` / `Mood`), `currency_label` (`g` / `Credits` / `K` / `Rp`), and `slot_labels` override support across `virgo-core`, `ai_gm.rs`, and `src/App.tsx`.
+- **Calibrated RNG & Level Scaling Balance:** Replaced flat `+2` bonus with `proficiency_bonus(level)` (`+1` Lv 1–2, `+2` Lv 3–5, `+3` Lv 6+) and `dc_bounds(level)` (`7..=13` at Lv 1 scaling up to `7..=17` at Lv 8+), alongside **Karmic Dice** (Advantage after full fail) and **Partial Success** (within 2 points of DC, blocked on Nat 1).
+- **Economy & Shop (`buy_item` / `sell_item`):** Rust-validated buy/sell (50% resale, quest items protected) with compact item catalog injection in AI GM prompt and `Shop / Market` / `Kafe & Toko` modal.
+- **XP & Leveling System:** Auto-XP (`+5` turn, `+8` partial, `+15` success, `+30` Nat 20, `+40` combat win, `+15` codex/clue discovery), `next_level_xp = level * 100`, `+4 max_hp` + `+4 heal` + `+1 unspent_stat_points` + `+1 hero_points` per level-up.
+- **1-Step Undo / Rewind (`undo_last_turn`):** Restores prior save snapshot and pops latest turn log cleanly.
+- **Auto Recap ("Previously on..."), Reputation Echoes & Spoiler-Free Codex:** Added SQLite migrations (`story_summary`, `reputation_tags_json`, `codex_json`, `prev_turn_json`, `shop_open`) and UI sections inside `JournalView`.
+- **Day & Time-of-Day Counter:** Derived automatically from `turn_number` (`Day N · Morning / Afternoon / Evening / Night`).
+- **Gameplay Immersion Pack:** Added **Memory Pin** (max 6 pinned memories), **Hero Points (`★ 3`)** reroll with Advantage, **Fork Save** (`GitFork`), **NPC Bond Meter**, and native zero-dependency haptics + Web Audio SFX (`src/fx.ts`).
+- **Verification:** `cargo test -p virgo-core` (**9/9 passed**), `npm run build` (**passed**), release APK (**12.63 MB**).
+
 ## v0.1.0 — 2026-12-20
 
 ### Architecture & Design
