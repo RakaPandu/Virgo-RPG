@@ -494,6 +494,10 @@ pub struct SceneDef {
     pub combat: Option<CombatEnemyDef>,
     #[serde(default)]
     pub is_ending: bool,
+    #[serde(default)]
+    pub ending_tier: Option<String>,
+    #[serde(default)]
+    pub ending_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -655,6 +659,10 @@ pub struct DynamicChoice {
     pub check_dc: Option<i32>,
     #[serde(default)]
     pub is_ending: bool,
+    #[serde(default)]
+    pub ending_tier: Option<String>,
+    #[serde(default)]
+    pub ending_hint: Option<String>,
 }
 
 fn default_choice_kind() -> String {
@@ -663,11 +671,85 @@ fn default_choice_kind() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EndingSummary {
+    #[serde(default)]
+    pub ending_id: Option<String>,
     pub title: String,
     #[serde(default = "default_outcome")]
     pub outcome: String,
     #[serde(default)]
     pub epilogue: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlockedEndingRecord {
+    pub id: String,
+    pub title: String,
+    #[serde(default = "default_outcome")]
+    pub outcome: String,
+    #[serde(default)]
+    pub tier: Option<String>,
+    #[serde(default)]
+    pub epilogue: String,
+    pub unlocked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModuleProgress {
+    pub module_id: String,
+    #[serde(default)]
+    pub unlocked_endings: Vec<UnlockedEndingRecord>,
+    #[serde(default)]
+    pub visited_scenes: Vec<String>,
+    #[serde(default)]
+    pub seen_flags: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub discovered_codex: Vec<CodexEntry>,
+    #[serde(default)]
+    pub total_endings: u32,
+    #[serde(default)]
+    pub total_scenes: u32,
+    #[serde(default)]
+    pub completion_percent: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlowchartNode {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub chapter: String,
+    #[serde(default)]
+    pub is_ending: bool,
+    #[serde(default)]
+    pub ending_tier: Option<String>,
+    #[serde(default)]
+    pub ending_hint: Option<String>,
+    #[serde(default)]
+    pub visited: bool,
+    #[serde(default)]
+    pub unlocked: bool,
+    #[serde(default)]
+    pub has_snapshot: bool,
+    #[serde(default)]
+    pub flags_touched: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlowchartEdge {
+    pub from_scene: String,
+    pub to_scene: String,
+    pub choice_label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub condition: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlowchartData {
+    pub nodes: Vec<FlowchartNode>,
+    pub edges: Vec<FlowchartEdge>,
+    pub progress: ModuleProgress,
 }
 
 fn default_outcome() -> String {

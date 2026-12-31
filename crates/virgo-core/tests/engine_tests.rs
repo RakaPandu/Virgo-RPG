@@ -148,3 +148,63 @@ fn economy_xp_day_time_and_balance_curve_work() {
     let _ = StatKind::Cha;
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn module_progress_flowchart_jump_fork_and_kunci_induk_economy_work() {
+    use std::collections::HashSet;
+    use virgo_core::models::CampaignMode;
+
+    let tmp = std::env::temp_dir().join(format!("virgo_meta_{}", uuid::Uuid::new_v4().simple()));
+    let mut engine = VirgoEngine::new(&tmp).expect("engine init");
+    let kunci = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("starter-campaigns")
+        .join("kunci-induk");
+    let import = engine.import_dir(&kunci).expect("import kunci-induk");
+    assert!(
+        import.issues.is_empty(),
+        "expected 0 validation issues, got {:?}",
+        import.issues
+    );
+
+    let module = engine.get_module(&import.module_id).expect("get module");
+    assert_eq!(module.manifest.mode, CampaignMode::Narrative);
+    assert_eq!(module.manifest.currency_label, "K");
+    assert_eq!(module.manifest.hp_label, "Composure");
+
+    // Verify all 8 equipment slots have at least one item
+    let slots: HashSet<_> = module.items.values().filter_map(|i| i.slot).collect();
+    assert_eq!(slots.len(), 8, "expected all 8 equipment slots populated");
+
+    // Start game, take early ending route ("tolak_peran" -> end_bukan_urusanku)
+    let bg = module.backgrounds[0].id.clone();
+    let s1 = engine
+        .start_new_game(&import.module_id, &bg, "Raka", "Run 1")
+        .expect("start game");
+    let _ = engine
+        .choose_option_deterministic(&s1.save_id, "tolak_peran")
+        .expect("take early ending");
+
+    // Delete the save — module_progress MUST persist!
+    engine.db.delete_save(&s1.save_id).expect("delete save");
+    let fc = engine
+        .get_module_flowchart(&import.module_id)
+        .expect("get flowchart");
+    assert_eq!(fc.progress.total_endings, 7);
+    assert_eq!(fc.progress.unlocked_endings.len(), 1);
+    assert_eq!(fc.progress.unlocked_endings[0].id, "end_bukan_urusanku");
+    assert!(fc.progress.visited_scenes.contains(&"ch01_gerbang".to_string()));
+    assert!(!fc.edges.is_empty());
+
+    // Jump & Fork back to ch01_gerbang and verify income payout on terima_kunci
+    let forked = engine
+        .fork_from_branch(&import.module_id, "ch01_gerbang", "Retry")
+        .expect("fork from branch");
+    let after_accept = engine
+        .choose_option_deterministic(&forked.save_id, "terima_kunci")
+        .expect("accept key");
+    assert_eq!(after_accept.character.gold, 250); // 150 starting + 100 operational
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

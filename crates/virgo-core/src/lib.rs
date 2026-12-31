@@ -16,8 +16,9 @@ use crate::error::VirgoError;
 use crate::expr::EvalContext;
 use crate::models::{
     AppConfig, CharacterState, CombatState, EffectOp, EquipmentSlot, FlagType, FlagValue,
-    GameStateSnapshot, InventoryEntry, ModuleSummary, NpcDialogueLine, SaveSummary, StatKind,
-    StoryArcPhase, StoryModule, TurnLogEntry, ValidationIssue, VisibleFlagState,
+    FlowchartData, FlowchartEdge, FlowchartNode, GameStateSnapshot, InventoryEntry, ModuleProgress,
+    ModuleSummary, NpcDialogueLine, SaveSummary, StatKind, StoryArcPhase, StoryModule,
+    TurnLogEntry, UnlockedEndingRecord, ValidationIssue, VisibleFlagState,
 };
 use crate::rules::{
     add_item_to_inventory, apply_effects, award_xp, buy_item as rule_buy_item,
@@ -325,6 +326,7 @@ impl VirgoEngine {
             created_at: Utc::now().to_rfc3339(),
         };
         self.db.append_turn_log(&save_id, &log)?;
+        self.record_progress(&stored, &module, 1)?;
 
         self.build_snapshot(&stored, &module, Vec::new())
     }
@@ -560,6 +562,7 @@ impl VirgoEngine {
             created_at: Utc::now().to_rfc3339(),
         };
         self.db.append_turn_log(&save.id, &log)?;
+        self.record_progress(&save, &module, turn_num)?;
 
         self.build_snapshot(&save, &module, dice_rolls)
     }
@@ -664,6 +667,7 @@ impl VirgoEngine {
             created_at: Utc::now().to_rfc3339(),
         };
         self.db.append_turn_log(&save.id, &log)?;
+        self.record_progress(&save, &module, turn_num)?;
 
         self.build_snapshot(&save, &module, dice_rolls)
     }
@@ -873,6 +877,7 @@ impl VirgoEngine {
             created_at: Utc::now().to_rfc3339(),
         };
         self.db.append_turn_log(&save.id, &log)?;
+        self.record_progress(&save, &module, turn_num)?;
 
         self.build_snapshot(&save, &module, dice_rolls)
     }
@@ -982,6 +987,7 @@ impl VirgoEngine {
             created_at: Utc::now().to_rfc3339(),
         };
         self.db.append_turn_log(&save.id, &log)?;
+        self.record_progress(&save, &module, turn_num)?;
 
         self.build_snapshot(&save, &module, rolls)
     }
@@ -1267,6 +1273,7 @@ impl VirgoEngine {
             created_at: Utc::now().to_rfc3339(),
         };
         self.db.append_turn_log(&save.id, &log)?;
+        self.record_progress(&save, &module, turn_num)?;
 
         self.build_snapshot(&save, &module, vec![roll])
     }
@@ -1349,6 +1356,265 @@ impl VirgoEngine {
         new_slot_name: &str,
     ) -> Result<String, VirgoError> {
         self.db.duplicate_save(source_save_id, new_slot_name)
+    }
+
+    pub fn get_module_progress(&mut self, module_id: &str) -> Result<ModuleProgress, VirgoError> {
+        let module = self.get_module(module_id)?;
+        let mut progress = self.db.load_module_progress(module_id)?;
+        self.fill_progress_totals(&mut progress, &module);
+        Ok(progress)
+    }
+
+    pub fn get_module_flowchart(&mut self, module_id: &str) -> Result<FlowchartData, VirgoError> {
+        let module = self.get_module(module_id)?;
+        let mut progress = self.db.load_module_progress(module_id)?;
+        self.fill_progress_totals(&mut progress, &module);
+        let snapshot_ids: std::collections::HashSet<String> = self
+            .db
+            .list_branch_snapshot_ids(module_id)?
+            .into_iter()
+            .collect();
+        let visited_set: std::collections::HashSet<&str> =
+            progress.visited_scenes.iter().map(String::as_str).collect();
+        let unlocked_ids: std::collections::HashSet<&str> =
+            progress.unlocked_endings.iter().map(|e| e.id.as_str()).collect();
+
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+        for scene in module.scenes.values() {
+            let mut flags_touched: Vec<String> = Vec::new();
+            for op in &scene.on_enter {
+                if let EffectOp::SetFlag { id, .. } = op {
+                    if !flags_touched.contains(id) {
+                        flags_touched.push(id.clone());
+                    }
+                }
+            }
+            for ch in &scene.choices {
+                for op in ch.effects.iter().chain(ch.on_success.iter()).chain(ch.on_failure.iter()) {
+                    if let EffectOp::SetFlag { id, .. } = op {
+                        if !flags_touched.contains(id) {
+                            flags_touched.push(id.clone());
+                        }
+                    }
+                }
+                if let Some(ns) = &ch.next_scene {
+                    edges.push(FlowchartEdge {
+                        from_scene: scene.id.clone(),
+                        to_scene: ns.clone(),
+                        choice_label: ch.label.clone(),
+                        kind: "normal".to_string(),
+                        condition: ch.condition.clone(),
+                    });
+                }
+                if let Some(ss) = &ch.success_scene {
+                    edges.push(FlowchartEdge {
+                        from_scene: scene.id.clone(),
+                        to_scene: ss.clone(),
+                        choice_label: ch.label.clone(),
+                        kind: "success".to_string(),
+                        condition: ch.condition.clone(),
+                    });
+                }
+                if let Some(fs) = &ch.failure_scene {
+                    edges.push(FlowchartEdge {
+                        from_scene: scene.id.clone(),
+                        to_scene: fs.clone(),
+                        choice_label: ch.label.clone(),
+                        kind: "failure".to_string(),
+                        condition: ch.condition.clone(),
+                    });
+                }
+            }
+
+            nodes.push(FlowchartNode {
+                id: scene.id.clone(),
+                title: scene.title.clone(),
+                chapter: scene.chapter.clone(),
+                is_ending: scene.is_ending,
+                ending_tier: scene.ending_tier.clone(),
+                ending_hint: scene.ending_hint.clone(),
+                visited: visited_set.contains(scene.id.as_str()),
+                unlocked: scene.is_ending && unlocked_ids.contains(scene.id.as_str()),
+                has_snapshot: snapshot_ids.contains(&scene.id),
+                flags_touched,
+            });
+        }
+
+        Ok(FlowchartData {
+            nodes,
+            edges,
+            progress,
+        })
+    }
+
+    pub fn fork_from_branch(
+        &mut self,
+        module_id: &str,
+        scene_id: &str,
+        new_slot_name: &str,
+    ) -> Result<GameStateSnapshot, VirgoError> {
+        let module = self.get_module(module_id)?;
+        let (raw, turn_num) = self.db.load_branch_snapshot(module_id, scene_id)?;
+        let snap: BranchSnapshotData = serde_json::from_str(&raw)?;
+        let scene = module
+            .scenes
+            .get(&snap.current_scene_id)
+            .ok_or_else(|| VirgoError::NotFound(format!("Scene '{}' missing", snap.current_scene_id)))?;
+        let save_id = Uuid::new_v4().to_string();
+        let stored = StoredSave {
+            id: save_id.clone(),
+            module_id: module_id.to_string(),
+            slot_name: if new_slot_name.trim().is_empty() {
+                format!("Branch: {}", scene.title)
+            } else {
+                new_slot_name.trim().to_string()
+            },
+            character: snap.character,
+            current_scene_id: snap.current_scene_id.clone(),
+            flags: snap.flags,
+            inventory: snap.inventory,
+            equipment: snap.equipment,
+            combat: snap.combat,
+            dynamic_choices: Vec::new(),
+            ending_reached: None,
+            checkpoint_json: None,
+            hero_points: snap.hero_points,
+            pinned_memories: snap.pinned_memories,
+            story_summary: snap.story_summary,
+            prev_turn_json: None,
+            reputation_tags: snap.reputation_tags,
+            codex: snap.codex,
+            shop_open: false,
+            offline_mode: false,
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        self.db.save_game(&stored)?;
+
+        let log = TurnLogEntry {
+            id: Uuid::new_v4().to_string(),
+            turn_number: turn_num.max(1),
+            scene_id: snap.current_scene_id,
+            player_action: format!("Jump to branch: {}", scene.title),
+            narration: scene.narration.clone(),
+            npc_dialogue: Vec::new(),
+            dice_rolls: Vec::new(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        self.db.append_turn_log(&save_id, &log)?;
+        self.build_snapshot(&stored, &module, Vec::new())
+    }
+
+    fn fill_progress_totals(&self, progress: &mut ModuleProgress, module: &StoryModule) {
+        let total_scenes = module.scenes.len() as u32;
+        let total_endings = module.scenes.values().filter(|s| s.is_ending).count() as u32;
+        progress.total_scenes = total_scenes;
+        progress.total_endings = total_endings;
+        let scene_pct = if total_scenes > 0 {
+            (progress.visited_scenes.len() as f32 / total_scenes as f32).min(1.0)
+        } else {
+            0.0
+        };
+        let ending_pct = if total_endings > 0 {
+            (progress.unlocked_endings.len() as f32 / total_endings as f32).min(1.0)
+        } else {
+            scene_pct
+        };
+        progress.completion_percent = ((scene_pct * 0.4 + ending_pct * 0.6) * 100.0).round() as u32;
+    }
+
+    fn record_progress(
+        &self,
+        save: &StoredSave,
+        module: &StoryModule,
+        turn_number: u32,
+    ) -> Result<(), VirgoError> {
+        let mut progress = self.db.load_module_progress(&save.module_id)?;
+        let mut dirty = false;
+
+        if !progress.visited_scenes.contains(&save.current_scene_id) {
+            progress.visited_scenes.push(save.current_scene_id.clone());
+            dirty = true;
+        }
+        for (fid, val) in &save.flags {
+            let vstr = match val {
+                FlagValue::Bool(b) => b.to_string(),
+                FlagValue::Number(n) => n.to_string(),
+                FlagValue::String(s) => s.clone(),
+            };
+            let entry = progress.seen_flags.entry(fid.clone()).or_default();
+            if !entry.contains(&vstr) {
+                entry.push(vstr);
+                dirty = true;
+            }
+        }
+        for c in &save.codex {
+            if !progress.discovered_codex.iter().any(|x| x.title.eq_ignore_ascii_case(&c.title)) {
+                progress.discovered_codex.push(c.clone());
+                dirty = true;
+            }
+        }
+        // Auto-unlock ending either from AI GM ending summary or by entering an `is_ending` scene.
+        let ending_match = if let Some(end) = &save.ending_reached {
+            let eid = end
+                .ending_id
+                .clone()
+                .filter(|id| module.scenes.contains_key(id))
+                .unwrap_or_else(|| save.current_scene_id.clone());
+            let tier = module.scenes.get(&eid).and_then(|s| s.ending_tier.clone());
+            Some((eid, end.title.clone(), end.outcome.clone(), tier, end.epilogue.clone()))
+        } else if let Some(scene) = module.scenes.get(&save.current_scene_id) {
+            if scene.is_ending {
+                Some((
+                    scene.id.clone(),
+                    scene.title.clone(),
+                    "victory".to_string(),
+                    scene.ending_tier.clone(),
+                    scene.narration.chars().take(240).collect(),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some((id, title, outcome, tier, epilogue)) = ending_match {
+            if !progress.unlocked_endings.iter().any(|e| e.id == id) {
+                progress.unlocked_endings.push(UnlockedEndingRecord {
+                    id,
+                    title,
+                    outcome,
+                    tier,
+                    epilogue,
+                    unlocked_at: Utc::now().to_rfc3339(),
+                });
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.fill_progress_totals(&mut progress, module);
+            self.db.save_module_progress(&progress)?;
+        }
+
+        // Save reusable branch snapshot for Jump & Fork.
+        let snap = BranchSnapshotData {
+            character: save.character.clone(),
+            current_scene_id: save.current_scene_id.clone(),
+            flags: save.flags.clone(),
+            inventory: save.inventory.clone(),
+            equipment: save.equipment.clone(),
+            combat: save.combat.clone(),
+            hero_points: save.hero_points,
+            pinned_memories: save.pinned_memories.clone(),
+            story_summary: save.story_summary.clone(),
+            reputation_tags: save.reputation_tags.clone(),
+            codex: save.codex.clone(),
+        };
+        if let Ok(json) = serde_json::to_string(&snap) {
+            self.db
+                .record_branch_snapshot(&save.module_id, &save.current_scene_id, turn_number, &json)?;
+        }
+        Ok(())
     }
 
     pub fn dismiss_ending(&mut self, save_id: &str) -> Result<GameStateSnapshot, VirgoError> {
@@ -1653,6 +1919,21 @@ struct CheckpointData {
     flags: BTreeMap<String, FlagValue>,
     inventory: Vec<InventoryEntry>,
     equipment: BTreeMap<EquipmentSlot, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BranchSnapshotData {
+    character: CharacterState,
+    current_scene_id: String,
+    flags: BTreeMap<String, FlagValue>,
+    inventory: Vec<InventoryEntry>,
+    equipment: BTreeMap<EquipmentSlot, String>,
+    combat: Option<CombatState>,
+    hero_points: u32,
+    pinned_memories: Vec<String>,
+    story_summary: String,
+    reputation_tags: Vec<String>,
+    codex: Vec<crate::models::CodexEntry>,
 }
 
 fn combat_from_def(def: &crate::models::CombatEnemyDef) -> CombatState {

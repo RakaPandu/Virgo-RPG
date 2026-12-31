@@ -771,6 +771,14 @@ fn parse_chapter_file(
                 choices,
                 combat,
                 is_ending: get_bool(map, "is_ending", false),
+                ending_tier: {
+                    let s = get_str(map, "ending_tier");
+                    if s.is_empty() { None } else { Some(s) }
+                },
+                ending_hint: {
+                    let s = get_str(map, "ending_hint");
+                    if s.is_empty() { None } else { Some(s) }
+                },
             },
         );
     }

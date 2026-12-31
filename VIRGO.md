@@ -271,3 +271,11 @@ Before zipping your story pack:
 - [ ] Equipment slots use only the 8 valid names (`head`, `body`, `main_hand`, `off_hand`, `hands`, `feet`, `accessory_1`, `accessory_2`).
 - [ ] Dice expressions follow `XdY`, `XdY+Z`, or `XdY-Z`.
 - [ ] YAML block scalars (`bio: |`, `gm_notes: |`) keep 2-space indentation on continuation lines.
+
+
+---
+
+## Meta-Progress, Ending Gallery & Economy Standard
+- **`ending_tier` & `ending_hint`:** Optional metadata on `is_ending: true` scenes powering the spoiler-free **Ending Gallery** and auto-derived **Flag Tree / Story Map**.
+- **8-Slot Shop Balance:** Provide buyable gear/outfits/accessories across all 8 equipment slots, with a 50% resale value (`quest` items cannot be sold).
+- **Sustained Income Loop:** Pair Shop prices with reliable `add_gold` payouts in both chapter choices and `world.md` AI GM guidelines.

@@ -303,6 +303,53 @@ export interface ImportResult {
   gemini_fix_prompt: string | null;
 }
 
+export interface UnlockedEndingRecord {
+  id: string;
+  title: string;
+  outcome: string;
+  tier: string | null;
+  epilogue: string;
+  unlocked_at: string;
+}
+
+export interface ModuleProgress {
+  module_id: string;
+  unlocked_endings: UnlockedEndingRecord[];
+  visited_scenes: string[];
+  seen_flags: Record<string, string[]>;
+  discovered_codex: CodexEntry[];
+  total_endings: number;
+  total_scenes: number;
+  completion_percent: number;
+}
+
+export interface FlowchartNode {
+  id: string;
+  title: string;
+  chapter: string;
+  is_ending: boolean;
+  ending_tier: string | null;
+  ending_hint: string | null;
+  visited: boolean;
+  unlocked: boolean;
+  has_snapshot: boolean;
+  flags_touched: string[];
+}
+
+export interface FlowchartEdge {
+  from_scene: string;
+  to_scene: string;
+  choice_label: string;
+  kind: string;
+  condition: string | null;
+}
+
+export interface FlowchartData {
+  nodes: FlowchartNode[];
+  edges: FlowchartEdge[];
+  progress: ModuleProgress;
+}
+
 export function statMod(score: number): string {
   const m = Math.floor((score - 10) / 2);
   return m >= 0 ? `+${m}` : `${m}`;

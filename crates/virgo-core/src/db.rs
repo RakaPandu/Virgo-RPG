@@ -1,7 +1,8 @@
 use crate::error::VirgoError;
 use crate::models::{
     AppConfig, CharacterState, CodexEntry, CombatState, DynamicChoice, EndingSummary,
-    EquipmentSlot, FlagValue, InventoryEntry, ModuleSummary, SaveSummary, TurnLogEntry,
+    EquipmentSlot, FlagValue, InventoryEntry, ModuleProgress, ModuleSummary, SaveSummary,
+    TurnLogEntry, UnlockedEndingRecord,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection};
@@ -106,6 +107,24 @@ impl Database {
             CREATE TABLE IF NOT EXISTS app_config (
                 id INTEGER PRIMARY KEY CHECK(id = 1),
                 config_json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS module_progress (
+                module_id TEXT PRIMARY KEY,
+                unlocked_endings_json TEXT NOT NULL DEFAULT '[]',
+                visited_scenes_json TEXT NOT NULL DEFAULT '[]',
+                seen_flags_json TEXT NOT NULL DEFAULT '{}',
+                discovered_codex_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS branch_snapshots (
+                module_id TEXT NOT NULL,
+                scene_id TEXT NOT NULL,
+                save_json TEXT NOT NULL,
+                turn_number INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (module_id, scene_id)
             );
             ",
         )?;
@@ -493,5 +512,110 @@ impl Database {
             params![json],
         )?;
         Ok(())
+    }
+
+    pub fn load_module_progress(&self, module_id: &str) -> Result<ModuleProgress, VirgoError> {
+        let row = self.conn.query_row(
+            "SELECT unlocked_endings_json, visited_scenes_json, seen_flags_json, discovered_codex_json
+             FROM module_progress WHERE module_id = ?1",
+            params![module_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        );
+        match row {
+            Ok((endings_j, scenes_j, flags_j, codex_j)) => Ok(ModuleProgress {
+                module_id: module_id.to_string(),
+                unlocked_endings: serde_json::from_str::<Vec<UnlockedEndingRecord>>(&endings_j)
+                    .unwrap_or_default(),
+                visited_scenes: serde_json::from_str(&scenes_j).unwrap_or_default(),
+                seen_flags: serde_json::from_str(&flags_j).unwrap_or_default(),
+                discovered_codex: serde_json::from_str(&codex_j).unwrap_or_default(),
+                total_endings: 0,
+                total_scenes: 0,
+                completion_percent: 0,
+            }),
+            Err(_) => Ok(ModuleProgress {
+                module_id: module_id.to_string(),
+                unlocked_endings: Vec::new(),
+                visited_scenes: Vec::new(),
+                seen_flags: BTreeMap::new(),
+                discovered_codex: Vec::new(),
+                total_endings: 0,
+                total_scenes: 0,
+                completion_percent: 0,
+            }),
+        }
+    }
+
+    pub fn save_module_progress(&self, progress: &ModuleProgress) -> Result<(), VirgoError> {
+        let endings_j = serde_json::to_string(&progress.unlocked_endings)?;
+        let scenes_j = serde_json::to_string(&progress.visited_scenes)?;
+        let flags_j = serde_json::to_string(&progress.seen_flags)?;
+        let codex_j = serde_json::to_string(&progress.discovered_codex)?;
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO module_progress (module_id, unlocked_endings_json, visited_scenes_json, seen_flags_json, discovered_codex_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(module_id) DO UPDATE SET
+               unlocked_endings_json = excluded.unlocked_endings_json,
+               visited_scenes_json = excluded.visited_scenes_json,
+               seen_flags_json = excluded.seen_flags_json,
+               discovered_codex_json = excluded.discovered_codex_json,
+               updated_at = excluded.updated_at",
+            params![progress.module_id, endings_j, scenes_j, flags_j, codex_j, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_branch_snapshot(
+        &self,
+        module_id: &str,
+        scene_id: &str,
+        turn_number: u32,
+        save_json: &str,
+    ) -> Result<(), VirgoError> {
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO branch_snapshots (module_id, scene_id, save_json, turn_number, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(module_id, scene_id) DO UPDATE SET
+               save_json = excluded.save_json,
+               turn_number = excluded.turn_number,
+               updated_at = excluded.updated_at",
+            params![module_id, scene_id, save_json, turn_number as i64, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_branch_snapshot(
+        &self,
+        module_id: &str,
+        scene_id: &str,
+    ) -> Result<(String, u32), VirgoError> {
+        self.conn
+            .query_row(
+                "SELECT save_json, turn_number FROM branch_snapshots WHERE module_id = ?1 AND scene_id = ?2",
+                params![module_id, scene_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)),
+            )
+            .map_err(|_| VirgoError::NotFound(format!("No snapshot saved for scene '{scene_id}'")))
+    }
+
+    pub fn list_branch_snapshot_ids(&self, module_id: &str) -> Result<Vec<String>, VirgoError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT scene_id FROM branch_snapshots WHERE module_id = ?1 ORDER BY scene_id ASC",
+        )?;
+        let rows = stmt.query_map(params![module_id], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 }

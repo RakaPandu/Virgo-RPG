@@ -213,6 +213,17 @@ impl AiGmClient {
         };
         let (min_dc, max_dc) = crate::rules::dc_bounds(character.level);
         let needs_recap = turn_number > 1 && turn_number % 15 == 0;
+        let known_endings: Vec<String> = module
+            .scenes
+            .values()
+            .filter(|s| s.is_ending)
+            .map(|s| format!("{}|{}", s.id, s.title))
+            .collect();
+        let endings_block = if known_endings.is_empty() {
+            String::new()
+        } else {
+            format!("\nKnown endings (pick matching `ending_id` when finishing): [{}]", known_endings.join(", "))
+        };
 
         let arc_guidance = match arc_phase {
             StoryArcPhase::Setup => "ARC PHASE: SETUP — Take your time. Establish atmosphere, character dynamics, quiet moments, and early mysteries naturally. Do NOT rush toward conflict resolution.",
@@ -243,12 +254,12 @@ impl AiGmClient {
              - If Rust reports a `PARTIAL SUCCESS`, narrate the player succeeding at their goal with a minor cost, complication, or playful friction (fail forward—never flatly block progress).\n\
              - ALWAYS include an `emotion` field (`neutral`, `happy`, `angry`, `sad`, `surprised`, `blushing`, or `smug`) on every `npc_dialogue` line reflecting the NPC's reaction.\n\
              - Optional metadata: set `shop_open: true` when visiting a shop/cafe/market/broker; set `reputation_tag` (1 word like Merciful/Sweet/Smooth/Blunt/Tactical) when player makes a defining move; emit `codex_entry` when discovering a major location/clue/secret/faction.{}\n\
-             - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending`.\n\
+             - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending` (with the closest `ending_id` from Known endings if applicable).{}\n\
              - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls and state mutations.\n\
              - Return ONLY valid JSON matching:\n\
                {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\",\"emotion\":\"neutral|happy|angry|sad|surprised|blushing|smug\"}}],\
                  \"choices\":[{{\"id\":\"c1\",\"label\":\"...\",\"kind\":\"narrative|check|combat|item|ending\",\"check_stat\":null or \"STR|DEX|CON|INT|WIS|CHA\",\"check_dc\":null or 10,\"is_ending\":false}}],\
-                 \"ending\":null or {{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}},\
+                 \"ending\":null or {{\"ending_id\":\"...\",\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}},\
                  \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":10,\"reason\":\"...\"}},\
                  \"proposed_effects\":[{{\"type\":\"set_flag|add_gold|add_hp|add_item|remove_item\",\"id\":\"...\",\"value\":...}}],\
                  \"next_scene_id\":null or \"scene_id\",\
@@ -299,6 +310,7 @@ impl AiGmClient {
             } else {
                 ""
             },
+            endings_block,
         )
     }
 

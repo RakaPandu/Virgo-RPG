@@ -31,9 +31,11 @@ import {
   type AppConfig,
   type DiceRollResult,
   type EquipmentSlot,
+  type FlowchartData,
   type GameStateSnapshot,
   type ItemCategory,
   type ModelOption,
+  type ModuleProgress,
   type ModuleSummary,
   type SafetyThreshold,
   type SaveSummary,
@@ -286,6 +288,24 @@ export default function App() {
               setSaves(await api.listSaves(activeModule.manifest.id));
               notify(`Forked save "${s.character_name}".`);
             }}
+            onJumpBranch={async (sceneId, sceneTitle) => {
+              setBusy(true);
+              try {
+                const s = await api.forkFromBranch(
+                  activeModule.manifest.id,
+                  sceneId,
+                  `Branch: ${sceneTitle}`,
+                );
+                setSceneArtUrl(null);
+                applySnapshot(s);
+                setScreen("play");
+                notify(`Jumped to "${sceneTitle}" in a new save slot.`);
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
           />
         )}
 
@@ -420,7 +440,28 @@ export default function App() {
         )}
 
         {screen === "journal" && snap && activeModule && (
-          <JournalView snap={snap} module={activeModule} />
+          <JournalView
+            snap={snap}
+            module={activeModule}
+            onJumpBranch={async (sceneId, sceneTitle) => {
+              setBusy(true);
+              try {
+                const s = await api.forkFromBranch(
+                  snap.module_id,
+                  sceneId,
+                  `Branch: ${sceneTitle}`,
+                );
+                setSceneArtUrl(null);
+                applySnapshot(s);
+                setScreen("play");
+                notify(`Jumped to "${sceneTitle}" in a new save slot.`);
+              } catch (e) {
+                notify(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         )}
 
         {screen === "settings" && config && (
@@ -957,6 +998,7 @@ function CharacterSetupView({
   onLoadSave,
   onDeleteSave,
   onForkSave,
+  onJumpBranch,
 }: {
   module: StoryModule;
   saves: SaveSummary[];
@@ -966,8 +1008,9 @@ function CharacterSetupView({
   onLoadSave: (saveId: string) => void;
   onDeleteSave: (saveId: string) => void;
   onForkSave: (save: SaveSummary) => void;
+  onJumpBranch: (sceneId: string, sceneTitle: string) => void;
 }) {
-  const [tab, setTab] = useState<"new" | "saves">(saves.length > 0 ? "saves" : "new");
+  const [tab, setTab] = useState<"new" | "saves" | "map">(saves.length > 0 ? "saves" : "new");
   const [selectedBg, setSelectedBg] = useState(module.backgrounds[0]?.id ?? "");
   const [charName, setCharName] = useState("Kaelen");
   const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
@@ -1000,7 +1043,7 @@ function CharacterSetupView({
         <h1 className="font-serif text-lg font-bold truncate flex-1">{module.manifest.title}</h1>
       </header>
 
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08] border border-[#4E4637]/60">
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#110E08] border border-[#4E4637]/60">
         <button
           onClick={() => setTab("new")}
           className={`py-2 rounded-md text-xs font-bold ${
@@ -1015,7 +1058,15 @@ function CharacterSetupView({
             tab === "saves" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
           }`}
         >
-          Save Slots ({saves.length})
+          Saves ({saves.length})
+        </button>
+        <button
+          onClick={() => setTab("map")}
+          className={`py-2 rounded-md text-xs font-bold ${
+            tab === "map" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Endings & Map
         </button>
       </div>
 
@@ -1124,6 +1175,13 @@ function CharacterSetupView({
             ))
           )}
         </div>
+      )}
+
+      {tab === "map" && (
+        <EndingsFlowchartPanel
+          moduleId={module.manifest.id}
+          onJumpBranch={onJumpBranch}
+        />
       )}
     </div>
   );
@@ -1856,10 +1914,19 @@ function CharacterView({
   );
 }
 
-function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryModule }) {
+function JournalView({
+  snap,
+  module,
+  onJumpBranch,
+}: {
+  snap: GameStateSnapshot;
+  module: StoryModule;
+  onJumpBranch: (sceneId: string, sceneTitle: string) => void;
+}) {
   const npcs = Object.values(module.npcs);
   const [npcPortraits, setNpcPortraits] = useState<Record<string, string>>({});
   const [genNpcId, setGenNpcId] = useState<string | null>(null);
+  const [jTab, setJTab] = useState<"chronicle" | "map">("chronicle");
 
   useEffect(() => {
     npcs.forEach((n) => {
@@ -1880,6 +1947,33 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
           {snap.current_scene.chapter || "Active"}
         </span>
       </div>
+
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08] border border-[#4E4637]/60">
+        <button
+          onClick={() => setJTab("chronicle")}
+          className={`py-1.5 rounded-md text-xs font-bold ${
+            jTab === "chronicle" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Chronicle & Flags
+        </button>
+        <button
+          onClick={() => setJTab("map")}
+          className={`py-1.5 rounded-md text-xs font-bold ${
+            jTab === "map" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Endings & Map
+        </button>
+      </div>
+
+      {jTab === "map" ? (
+        <EndingsFlowchartPanel
+          moduleId={snap.module_id}
+          onJumpBranch={onJumpBranch}
+        />
+      ) : (
+        <>
 
       <section className="space-y-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
@@ -2084,6 +2178,199 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
             </div>
           ))}
       </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function EndingsFlowchartPanel({
+  moduleId,
+  onJumpBranch,
+}: {
+  moduleId: string;
+  onJumpBranch: (sceneId: string, sceneTitle: string) => void;
+}) {
+  const [data, setData] = useState<FlowchartData | null>(null);
+  const [sub, setSub] = useState<"endings" | "tree">("endings");
+  const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getModuleFlowchart(moduleId)
+      .then((d) => {
+        if (!cancelled) setData(d);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [moduleId]);
+
+  if (err) {
+    return <p className="text-xs text-[#FFB4AB] py-4 text-center">{err}</p>;
+  }
+  if (!data) {
+    return <p className="text-xs text-[#9B8F7E] py-6 text-center">Loading story map...</p>;
+  }
+
+  const prog: ModuleProgress = data.progress;
+  const endingNodes = data.nodes.filter((n) => n.is_ending);
+  const storyNodes = data.nodes.filter((n) => !n.is_ending);
+  const unlockedMap = new Map(prog.unlocked_endings.map((e) => [e.id, e]));
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl bg-[#1F1B15] border border-[#F2C36B]/40 p-3 space-y-2">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-bold text-[#F2C36B]">
+            Completion: {prog.completion_percent}%
+          </span>
+          <span className="font-mono text-[#D2C5B2]">
+            {prog.unlocked_endings.length}/{prog.total_endings || prog.unlocked_endings.length} Endings ·{" "}
+            {prog.visited_scenes.length}/{prog.total_scenes} Scenes
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-[#110E08] overflow-hidden">
+          <div
+            className="h-full bg-[#F2C36B] transition-all"
+            style={{ width: `${Math.min(100, prog.completion_percent)}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#110E08] border border-[#4E4637]/60">
+        <button
+          onClick={() => setSub("endings")}
+          className={`py-1.5 rounded text-xs font-bold ${
+            sub === "endings" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Endings ({prog.unlocked_endings.length}/{endingNodes.length})
+        </button>
+        <button
+          onClick={() => setSub("tree")}
+          className={`py-1.5 rounded text-xs font-bold ${
+            sub === "tree" ? "bg-[#2E2923] text-[#F2C36B]" : "text-[#9B8F7E]"
+          }`}
+        >
+          Flag Tree ({storyNodes.length})
+        </button>
+      </div>
+
+      {sub === "endings" ? (
+        <div className="space-y-2">
+          {endingNodes.length === 0 ? (
+            <p className="text-xs text-[#9B8F7E] text-center py-4">
+              No blueprint endings declared. Reach the finale to unlock AI endings!
+            </p>
+          ) : (
+            endingNodes.map((n) => {
+              const rec = unlockedMap.get(n.id);
+              const showHint = !!revealedHints[n.id];
+              return (
+                <div
+                  key={n.id}
+                  className={`rounded-xl p-3 border space-y-1.5 ${
+                    n.unlocked
+                      ? "bg-[#231F19] border-[#F2C36B]/80"
+                      : "bg-[#1A1610] border-[#4E4637]/50"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className={`text-sm font-serif font-bold ${n.unlocked ? "text-[#F2C36B]" : "text-[#9B8F7E]"}`}>
+                        {n.unlocked ? `★ ${n.title}` : "🔒 ??? (Locked Ending)"}
+                      </div>
+                      <div className="text-[10px] font-mono text-[#9B8F7E]">
+                        {n.ending_tier || n.chapter || "Ending"}
+                      </div>
+                    </div>
+                    {!n.unlocked && n.ending_hint && (
+                      <button
+                        onClick={() =>
+                          setRevealedHints((p) => ({ ...p, [n.id]: !p[n.id] }))
+                        }
+                        className="shrink-0 text-[10px] px-2 py-0.5 rounded bg-[#2E2923] border border-[#4E4637] text-[#DCC399]"
+                      >
+                        {showHint ? "Hide Hint" : "Show Hint"}
+                      </button>
+                    )}
+                  </div>
+                  {n.unlocked && rec?.epilogue && (
+                    <p className="text-xs text-[#D2C5B2] line-clamp-3">{rec.epilogue}</p>
+                  )}
+                  {!n.unlocked && showHint && n.ending_hint && (
+                    <p className="text-xs text-[#DCC399] italic">{n.ending_hint}</p>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2 border-l-2 border-[#4E4637]/60 pl-3 ml-1">
+          {storyNodes.map((n) => {
+            const outgoing = data.edges.filter((e) => e.from_scene === n.id);
+            return (
+              <div
+                key={n.id}
+                className={`rounded-lg p-2.5 border space-y-1.5 relative ${
+                  n.visited
+                    ? "bg-[#231F19] border-[#F2C36B]/50"
+                    : "bg-[#1A1610] border-[#4E4637]/40 opacity-80"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className={`text-xs font-bold ${n.visited ? "text-[#EAE1D7]" : "text-[#9B8F7E]"}`}>
+                      {n.visited ? n.title : "??? (Unvisited Scene)"}
+                    </div>
+                    <div className="text-[10px] font-mono text-[#9B8F7E]">
+                      {n.chapter || n.id}
+                    </div>
+                  </div>
+                  {n.visited && n.has_snapshot && (
+                    <button
+                      onClick={() => onJumpBranch(n.id, n.title)}
+                      className="shrink-0 flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-[#F2C36B] text-[#412D00] font-bold"
+                    >
+                      <GitFork className="w-3 h-3" />
+                      Jump & Fork
+                    </button>
+                  )}
+                </div>
+                {n.visited && n.flags_touched.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {n.flags_touched.slice(0, 5).map((fid) => (
+                      <span
+                        key={fid}
+                        className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399]"
+                      >
+                        ⚑ {fid}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {n.visited && outgoing.length > 0 && (
+                  <div className="text-[10px] text-[#9B8F7E] space-y-0.5 pt-0.5 border-t border-[#4E4637]/30">
+                    {outgoing.slice(0, 3).map((e, i) => (
+                      <div key={i} className="truncate">
+                        → {e.to_scene}
+                        {e.condition ? ` [if ${e.condition}]` : ""}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

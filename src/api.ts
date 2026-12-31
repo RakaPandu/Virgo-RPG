@@ -2,9 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig,
   EquipmentSlot,
+  FlowchartData,
   GameStateSnapshot,
   ImportResult,
   ModelOption,
+  ModuleProgress,
   ModuleSummary,
   SaveSummary,
   StoryModule,
@@ -73,6 +75,12 @@ export const api = {
     invoke<GameStateSnapshot>("spend_stat_point", { saveId, stat }),
   forkSave: (sourceSaveId: string, newSlotName: string) =>
     invoke<string>("fork_save", { sourceSaveId, newSlotName }),
+  getModuleProgress: (moduleId: string) =>
+    invoke<ModuleProgress>("get_module_progress", { moduleId }),
+  getModuleFlowchart: (moduleId: string) =>
+    invoke<FlowchartData>("get_module_flowchart", { moduleId }),
+  forkFromBranch: (moduleId: string, sceneId: string, newSlotName: string) =>
+    invoke<GameStateSnapshot>("fork_from_branch", { moduleId, sceneId, newSlotName }),
   surviveWithPrice: (saveId: string) =>
     invoke<GameStateSnapshot>("survive_with_price", { saveId }),
   setOfflineMode: (saveId: string, offline: boolean) =>

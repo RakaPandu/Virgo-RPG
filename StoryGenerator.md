@@ -272,3 +272,13 @@ Every time you design a female original main NPC (`tier: "main"`, `gender: "fema
 - [ ] **NO** unique portrait prompts written for `tier: "minor"` NPCs.
 - [ ] **NO** unique item art prompts written for `common` or `uncommon` items.
 - [ ] All female `tier: "main"` NPCs have their complete **7-expression prompt set**.
+
+
+---
+
+## Ending Gallery, Hints & Economy Checklist (v1.1+)
+- **Ending Gallery (`99_endings.md`):** On every scene with `is_ending: true`, always include:
+  - `ending_tier`: `"true" | "good" | "normal" | "bittersweet" | "fallen"`
+  - `ending_hint`: 1 short spoiler-free sentence guiding players how to unlock that route.
+- **Full 8-Slot Equipment Coverage:** Every campaign (combat OR non-combat) MUST define at least 1–2 buyable items for **all 8 slots** (`head`, `body`, `main_hand`, `off_hand`, `hands`, `feet`, `accessory_1`, `accessory_2`) so the Shop feels complete and rewarding.
+- **Active Income Loop (`add_gold`):** Always document concrete ways to earn currency in `world.md` AND wire `add_gold` effects into early blueprint choices (e.g., quests/bounties/loot for Combat; shifts, repairs, cafe sales, allowance/bonuses, and tips for Narrative).

@@ -4,7 +4,8 @@ use tokio::sync::Mutex;
 use virgo_core::ai_gm::ModelOption;
 use virgo_core::cloudflare::{dir_size_bytes, CloudflareImageClient};
 use virgo_core::models::{
-    AppConfig, EquipmentSlot, GameStateSnapshot, ModuleSummary, SaveSummary, StoryModule,
+    AppConfig, EquipmentSlot, FlowchartData, GameStateSnapshot, ModuleProgress, ModuleSummary,
+    SaveSummary, StoryModule,
 };
 use virgo_core::{ImportResult, VirgoEngine};
 
@@ -328,6 +329,47 @@ async fn fork_save(
 }
 
 #[tauri::command]
+async fn get_module_progress(
+    state: State<'_, AppState>,
+    module_id: String,
+) -> Result<ModuleProgress, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .get_module_progress(&module_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn get_module_flowchart(
+    state: State<'_, AppState>,
+    module_id: String,
+) -> Result<FlowchartData, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .get_module_flowchart(&module_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn fork_from_branch(
+    state: State<'_, AppState>,
+    module_id: String,
+    scene_id: String,
+    new_slot_name: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .fork_from_branch(&module_id, &scene_id, &new_slot_name)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn survive_with_price(
     state: State<'_, AppState>,
     save_id: String,
@@ -523,6 +565,9 @@ pub fn run() {
             spend_stat_point,
             spend_hero_point_reroll,
             fork_save,
+            get_module_progress,
+            get_module_flowchart,
+            fork_from_branch,
             survive_with_price,
             set_offline_mode,
             get_config,
