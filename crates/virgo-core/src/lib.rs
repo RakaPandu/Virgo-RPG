@@ -354,7 +354,7 @@ impl VirgoEngine {
         }
 
         let mut save = self.db.load_save(save_id)?;
-        let prev_snapshot_json = capture_rewind_json(&save);
+        let prev_snapshot_json = capture_rewind_json(&save, Some(choice_id), None);
         let module = self.get_module(&save.module_id)?;
         let scene = module
             .scenes
@@ -674,7 +674,7 @@ impl VirgoEngine {
         action_text: &str,
     ) -> Result<GameStateSnapshot, VirgoError> {
         let mut save = self.db.load_save(save_id)?;
-        let prev_snapshot_json = capture_rewind_json(&save);
+        let prev_snapshot_json = capture_rewind_json(&save, None, Some(action_text));
         let module = self.get_module(&save.module_id)?;
         let config = self.db.load_config()?;
         let has_key = match config.llm_provider {
@@ -1045,7 +1045,7 @@ impl VirgoEngine {
         self.build_snapshot(&save, &module, Vec::new())
     }
 
-    pub fn spend_hero_point_reroll(
+    pub async fn spend_hero_point_reroll(
         &mut self,
         save_id: &str,
         stat_label: &str,
@@ -1053,20 +1053,221 @@ impl VirgoEngine {
         equip_bonus: i32,
         target_dc: i32,
     ) -> Result<GameStateSnapshot, VirgoError> {
+        let config = self.db.load_config()?;
+        let has_key = match config.llm_provider {
+            crate::models::LlmProvider::Gemini => !config.gemini_api_key.trim().is_empty(),
+            crate::models::LlmProvider::OpenAiCompatible => !config.openai_base_url.trim().is_empty(),
+        };
+        if !has_key {
+            return Err(VirgoError::AiProvider(
+                "API key is missing. Open Settings to configure your AI Game Master.".to_string(),
+            ));
+        }
+
         let mut save = self.db.load_save(save_id)?;
         let module = self.get_module(&save.module_id)?;
         if save.hero_points == 0 {
             return Err(VirgoError::RuleViolation("No Hero Points left!".to_string()));
         }
-        save.hero_points -= 1;
-        let roll = roll_d20_check(
-            stat_label,
-            stat_mod,
-            equip_bonus,
-            target_dc.clamp(6, 14),
-            RollMode::Advantage,
+        let raw_rewind = save.prev_turn_json.clone().ok_or_else(|| {
+            VirgoError::RuleViolation(
+                "Cannot reroll this action (no previous turn state to rewind).".to_string(),
+            )
+        })?;
+        let rewind: RewindData = serde_json::from_str(&raw_rewind)?;
+
+        // Capture last action label before deleting the failed turn log entry.
+        let prev_logs = self.db.list_turn_logs(&save.id, 1)?;
+        let fallback_action = prev_logs
+            .last()
+            .map(|l| l.player_action.clone())
+            .unwrap_or_else(|| "Attempt action".to_string());
+        let action_label = rewind.last_action_text.clone().unwrap_or(fallback_action);
+
+        // Rewind save state to just before the failed roll, keeping hero_points decremented.
+        let new_hero_points = save.hero_points - 1;
+        save.character = rewind.character;
+        save.current_scene_id = rewind.current_scene_id;
+        save.flags = rewind.flags;
+        save.inventory = rewind.inventory;
+        save.equipment = rewind.equipment;
+        save.dynamic_choices = rewind.dynamic_choices;
+        save.ending_reached = rewind.ending_reached;
+        save.shop_open = rewind.shop_open;
+        save.combat = rewind.combat;
+        save.hero_points = new_hero_points;
+
+        // Remove the old fumble turn log so the AI GM never sees the overwritten failure.
+        self.db.delete_last_turn_log(&save.id)?;
+
+        let scene = module
+            .scenes
+            .get(&save.current_scene_id)
+            .cloned()
+            .ok_or_else(|| VirgoError::NotFound("Current scene missing".to_string()))?;
+
+        let (eff_stats, _equip_bonuses, ac) =
+            compute_derived_stats(&save.character, &save.equipment, &module.items);
+        let turn_num = self.db.next_turn_number(&save.id)?;
+        let arc_phase = StoryArcPhase::from_progress(turn_num, module.manifest.target_turns);
+        let (day_number, time_of_day) = compute_day_time(turn_num);
+        let (min_dc, max_dc) = dc_bounds(save.character.level);
+        let recent_logs = self.db.list_turn_logs(&save.id, 12)?;
+
+        let dc = target_dc.clamp(min_dc, max_dc);
+        let roll = roll_d20_check(stat_label, stat_mod, equip_bonus, dc, RollMode::Advantage);
+        let passed = roll.success.unwrap_or(false) || roll.partial_success;
+        let check_summary = format_check_summary(stat_label, &roll, dc);
+
+        let mut notes: Vec<String> = Vec::new();
+        let mut ending_requested = false;
+        if let Some(cid) = rewind.last_choice_id.as_deref() {
+            if let Some(dyn_c) = save.dynamic_choices.iter().find(|c| c.id == cid) {
+                ending_requested = dyn_c.is_ending;
+            } else if let Some(choice) = scene.choices.iter().find(|c| c.id == cid) {
+                notes.extend(apply_effects(
+                    &choice.effects,
+                    &mut save.character,
+                    &mut save.inventory,
+                    &mut save.flags,
+                    &module,
+                ));
+                let next_scene_id = if passed {
+                    notes.extend(apply_effects(
+                        &choice.on_success,
+                        &mut save.character,
+                        &mut save.inventory,
+                        &mut save.flags,
+                        &module,
+                    ));
+                    choice
+                        .success_scene
+                        .clone()
+                        .or_else(|| choice.next_scene.clone())
+                        .unwrap_or_else(|| save.current_scene_id.clone())
+                } else {
+                    notes.extend(apply_effects(
+                        &choice.on_failure,
+                        &mut save.character,
+                        &mut save.inventory,
+                        &mut save.flags,
+                        &module,
+                    ));
+                    choice
+                        .failure_scene
+                        .clone()
+                        .or_else(|| choice.next_scene.clone())
+                        .unwrap_or_else(|| save.current_scene_id.clone())
+                };
+                let _ = self.transition_scene(&mut save, &module, &next_scene_id, &mut notes)?;
+            }
+        }
+
+        let target_scene = module
+            .scenes
+            .get(&save.current_scene_id)
+            .cloned()
+            .ok_or_else(|| VirgoError::NotFound("Target scene missing".to_string()))?;
+
+        let sys_prompt = AiGmClient::build_system_prompt(
+            &module,
+            &target_scene,
+            &save.character,
+            &eff_stats,
+            ac,
+            &save.equipment,
+            &save.inventory,
+            &save.flags,
+            &save.pinned_memories,
+            &save.story_summary,
+            &save.reputation_tags,
+            day_number,
+            time_of_day,
+            turn_num,
+            arc_phase,
         );
+        let action_prompt = format!(
+            "Player spent a HERO POINT to REROLL with ADVANTAGE for: \"{}\"{}.{} \
+             Outcomes already resolved by Rust: [{}]. \
+             Strictly narrate this NEW rerolled outcome (do NOT treat it as the earlier failed roll!) \
+             in rich Elastic Spine novel style (3–5 paragraphs, 250–450 words), \
+             and generate 3–4 fresh contextual choices.",
+            action_label,
+            check_summary,
+            if ending_requested {
+                " This is a FINALE ending choice — write a deeply satisfying epilogue and populate `ending`."
+            } else {
+                ""
+            },
+            notes.join(" ")
+        );
+
+        let ai_resp = self
+            .ai_client
+            .run_turn(&config, &sys_prompt, &recent_logs, &action_prompt)
+            .await?;
+
+        if !ai_resp.choices.is_empty() {
+            save.dynamic_choices = ai_resp.choices;
+        }
+        if ai_resp.ending.is_some() {
+            save.ending_reached = ai_resp.ending;
+        }
+        save.shop_open = ai_resp.shop_open;
+        if let Some(tag) = ai_resp.reputation_tag.as_deref() {
+            let t = tag.trim().to_string();
+            if !t.is_empty() && !save.reputation_tags.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+                if save.reputation_tags.len() >= 8 {
+                    save.reputation_tags.remove(0);
+                }
+                save.reputation_tags.push(t);
+            }
+        }
+        let mut xp_gain = 5u32;
+        if let Some(entry) = ai_resp.codex_entry {
+            if !save.codex.iter().any(|c| c.title.eq_ignore_ascii_case(&entry.title)) {
+                save.codex.push(entry);
+                xp_gain += 15;
+            }
+        }
+        if let Some(recap) = ai_resp.story_summary_update {
+            if !recap.trim().is_empty() {
+                save.story_summary = recap.trim().to_string();
+            }
+        }
+        if roll.is_nat_20 {
+            xp_gain += 30;
+        } else if roll.success == Some(true) {
+            xp_gain += 15;
+        } else if roll.partial_success {
+            xp_gain += 8;
+        }
+        let leveled_up = award_xp(&mut save.character, xp_gain);
+        if leveled_up.is_some() {
+            save.hero_points = (save.hero_points + 1).min(5);
+        }
+        // Keep rewind snapshot available so Undo still works on the rewritten turn.
+        save.prev_turn_json = Some(raw_rewind);
+
         self.db.save_game(&save)?;
+
+        let full_narration = if notes.is_empty() {
+            ai_resp.narration
+        } else {
+            format!("{}\n\n{}", ai_resp.narration, notes.join(" "))
+        };
+        let log = TurnLogEntry {
+            id: Uuid::new_v4().to_string(),
+            turn_number: turn_num,
+            scene_id: save.current_scene_id.clone(),
+            player_action: format!("{action_label} (Hero Point Reroll)"),
+            narration: full_narration,
+            npc_dialogue: ai_resp.npc_dialogue,
+            dice_rolls: vec![roll.clone()],
+            created_at: Utc::now().to_rfc3339(),
+        };
+        self.db.append_turn_log(&save.id, &log)?;
+
         self.build_snapshot(&save, &module, vec![roll])
     }
 
@@ -1400,7 +1601,7 @@ fn format_check_summary(stat: &str, roll: &DiceRollResult, dc: i32) -> String {
         " [Dice Check: {stat} rolled {} vs DC {dc} ({}) -> {outcome}]",
         roll.total,
         if roll.mode == RollMode::Advantage {
-            "Karmic Advantage"
+            "Advantage"
         } else {
             "Normal"
         }
@@ -1418,9 +1619,17 @@ struct RewindData {
     ending_reached: Option<crate::models::EndingSummary>,
     shop_open: bool,
     combat: Option<CombatState>,
+    #[serde(default)]
+    last_choice_id: Option<String>,
+    #[serde(default)]
+    last_action_text: Option<String>,
 }
 
-fn capture_rewind_json(save: &StoredSave) -> Option<String> {
+fn capture_rewind_json(
+    save: &StoredSave,
+    last_choice_id: Option<&str>,
+    last_action_text: Option<&str>,
+) -> Option<String> {
     let r = RewindData {
         character: save.character.clone(),
         current_scene_id: save.current_scene_id.clone(),
@@ -1431,6 +1640,8 @@ fn capture_rewind_json(save: &StoredSave) -> Option<String> {
         ending_reached: save.ending_reached.clone(),
         shop_open: save.shop_open,
         combat: save.combat.clone(),
+        last_choice_id: last_choice_id.map(str::to_string),
+        last_action_text: last_action_text.map(str::to_string),
     };
     serde_json::to_string(&r).ok()
 }

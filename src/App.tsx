@@ -539,9 +539,12 @@ export default function App() {
               !diceModal.success &&
               diceModal.target_dc !== null &&
               snap &&
+              snap.can_undo &&
               snap.hero_points > 0 && (
                 <button
+                  disabled={busy}
                   onClick={async () => {
+                    setBusy(true);
                     try {
                       const next = await api.spendHeroPointReroll(
                         snap.save_id,
@@ -551,17 +554,23 @@ export default function App() {
                         diceModal.target_dc!,
                       );
                       applySnapshot(next, true);
+                      notify("Fate rewritten with Advantage!");
                     } catch (e) {
                       notify(String(e));
+                    } finally {
+                      setBusy(false);
                     }
                   }}
-                  className="w-full py-2 mb-2 rounded-lg bg-[#2E2923] border border-[#F2C36B] text-[#F2C36B] font-bold text-xs"
+                  className="w-full py-2 mb-2 rounded-lg bg-[#2E2923] border border-[#F2C36B] text-[#F2C36B] font-bold text-xs disabled:opacity-50"
                 >
-                  Reroll with Advantage (1 Hero Point · {snap.hero_points} left)
+                  {busy
+                    ? "Rerolling & rewriting fate..."
+                    : `Reroll with Advantage (1 Hero Point · ${snap.hero_points} left)`}
                 </button>
               )}
             <button
-              className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm"
+              disabled={busy}
+              className="w-full py-2.5 rounded-lg bg-[#F2C36B] text-[#412D00] font-bold text-sm disabled:opacity-50"
               onClick={() => setDiceModal(null)}
             >
               Continue

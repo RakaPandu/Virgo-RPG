@@ -309,6 +309,7 @@ async fn spend_hero_point_reroll(
         .lock()
         .await
         .spend_hero_point_reroll(&save_id, &stat_label, stat_mod, equip_bonus, target_dc)
+        .await
         .map_err(map_err)
 }
 
