@@ -1485,7 +1485,7 @@ function PlayView({
             </button>
           </div>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 max-h-[42vh] overflow-y-auto pr-0.5">
             {(snap.dynamic_choices.length > 0
               ? snap.dynamic_choices.map((c) => ({
                   id: c.id,
@@ -1510,7 +1510,7 @@ function PlayView({
                 key={c.id}
                 disabled={busy || !c.enabled}
                 onClick={() => onChoose(c.id)}
-                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium border flex items-center justify-between gap-2 transition ${
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium border flex items-start justify-between gap-2 transition ${
                   !c.enabled
                     ? "bg-[#1A1610] border-[#4E4637]/30 text-[#9B8F7E]/50 cursor-not-allowed"
                     : c.is_ending || c.kind === "ending"
@@ -1524,8 +1524,10 @@ function PlayView({
                             : "bg-[#231F19] border-[#4E4637] text-[#EAE1D7] hover:border-[#F2C36B]"
                 }`}
               >
-                <span className="truncate">{c.label}</span>
-                <span className="shrink-0 flex items-center gap-1">
+                <span className="min-w-0 flex-1 leading-snug break-words whitespace-normal">
+                  {c.label}
+                </span>
+                <span className="shrink-0 flex items-center gap-1 mt-0.5">
                   {c.is_ending && (
                     <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#F2C36B] text-[#412D00] font-bold">
                       END
