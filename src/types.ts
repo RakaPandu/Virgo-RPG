@@ -47,6 +47,7 @@ export interface DiceRollResult {
   total: number;
   target_dc: number | null;
   success: boolean | null;
+  partial_success?: boolean;
   is_nat_20: boolean;
   is_nat_1: boolean;
 }

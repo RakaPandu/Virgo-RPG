@@ -451,10 +451,18 @@ export default function App() {
             {!diceModal.is_nat_20 && !diceModal.is_nat_1 && diceModal.success !== null && (
               <div
                 className={`text-sm font-bold mb-3 ${
-                  diceModal.success ? "text-[#6EE7B7]" : "text-[#FFB4AB]"
+                  diceModal.success
+                    ? "text-[#6EE7B7]"
+                    : diceModal.partial_success
+                      ? "text-[#FBBF24]"
+                      : "text-[#FFB4AB]"
                 }`}
               >
-                {diceModal.success ? "Success" : "Failed"}
+                {diceModal.success
+                  ? "Success"
+                  : diceModal.partial_success
+                    ? "Partial Success (Succeed at a Cost)"
+                    : "Failed"}
               </div>
             )}
             <button
@@ -1097,15 +1105,23 @@ function PlayView({
               <div
                 key={i}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-xs tabular-nums border ${
-                  r.success === false
-                    ? "bg-[#93000A]/25 border-[#FFB4AB]/50 text-[#FFB4AB]"
-                    : "bg-[#052E16]/40 border-[#6EE7B7]/40 text-[#6EE7B7]"
+                  r.partial_success
+                    ? "bg-[#451A03]/40 border-[#FBBF24]/50 text-[#FBBF24]"
+                    : r.success === false
+                      ? "bg-[#93000A]/25 border-[#FFB4AB]/50 text-[#FFB4AB]"
+                      : "bg-[#052E16]/40 border-[#6EE7B7]/40 text-[#6EE7B7]"
                 }`}
               >
                 <Dices className="w-3.5 h-3.5" />
                 {r.label}: {r.total}
                 {r.target_dc !== null ? ` vs DC ${r.target_dc}` : ""}
-                {r.success !== null ? (r.success ? " — Success" : " — Failed") : ""}
+                {r.success !== null
+                  ? r.success
+                    ? " — Success"
+                    : r.partial_success
+                      ? " — Partial"
+                      : " — Failed"
+                  : ""}
               </div>
             ))}
             <p className="font-serif text-[15px] leading-[1.78] text-[#EAE1D7] whitespace-pre-line">

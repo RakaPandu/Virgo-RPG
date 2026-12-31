@@ -358,6 +358,8 @@ impl VirgoEngine {
         let mut check_summary = String::new();
         let turn_num = self.db.next_turn_number(&save.id)?;
         let arc_phase = StoryArcPhase::from_progress(turn_num, module.manifest.target_turns);
+        let recent_logs = self.db.list_turn_logs(&save.id, 12)?;
+        let karmic_mode = last_roll_failed(&recent_logs);
 
         let (choice_label, ending_requested) = if let Some(dyn_c) = save
             .dynamic_choices
@@ -365,22 +367,16 @@ impl VirgoEngine {
             .find(|c| c.id == choice_id)
             .cloned()
         {
-            if let (Some(stat), Some(dc)) = (dyn_c.check_stat, dyn_c.check_dc) {
+            if let (Some(stat), Some(raw_dc)) = (dyn_c.check_stat, dyn_c.check_dc) {
+                let dc = raw_dc.clamp(6, 14);
                 let roll = roll_d20_check(
                     &format!("{} Check", stat.as_str()),
                     eff_stats.get_mod(stat),
-                    equip_bonuses.get(&stat).copied().unwrap_or(0),
+                    equip_bonuses.get(&stat).copied().unwrap_or(0) + HEROIC_CHECK_BONUS,
                     dc,
-                    RollMode::Normal,
+                    karmic_mode,
                 );
-                let passed = roll.success.unwrap_or(false);
-                check_summary = format!(
-                    " [Dice Check: {} rolled {} vs DC {} -> {}]",
-                    stat.as_str(),
-                    roll.total,
-                    dc,
-                    if passed { "SUCCESS" } else { "FAILURE" }
-                );
+                check_summary = format_check_summary(stat.as_str(), &roll, dc);
                 dice_rolls.push(roll);
             }
             (dyn_c.label, dyn_c.is_ending)
@@ -398,21 +394,16 @@ impl VirgoEngine {
                 &module,
             ));
             let next_scene_id = if let Some(check) = &choice.check {
+                let dc = check.dc.clamp(6, 14);
                 let roll = roll_d20_check(
                     &format!("{} Check", check.stat.as_str()),
                     eff_stats.get_mod(check.stat),
-                    equip_bonuses.get(&check.stat).copied().unwrap_or(0),
-                    check.dc,
-                    RollMode::Normal,
+                    equip_bonuses.get(&check.stat).copied().unwrap_or(0) + HEROIC_CHECK_BONUS,
+                    dc,
+                    karmic_mode,
                 );
-                let passed = roll.success.unwrap_or(false);
-                check_summary = format!(
-                    " [Dice Check: {} rolled {} vs DC {} -> {}]",
-                    check.stat.as_str(),
-                    roll.total,
-                    check.dc,
-                    if passed { "SUCCESS" } else { "FAILURE" }
-                );
+                let passed = roll.success.unwrap_or(false) || roll.partial_success;
+                check_summary = format_check_summary(check.stat.as_str(), &roll, dc);
                 dice_rolls.push(roll);
                 if passed {
                     notes.extend(apply_effects(
@@ -457,7 +448,6 @@ impl VirgoEngine {
             .cloned()
             .ok_or_else(|| VirgoError::NotFound("Target scene missing".to_string()))?;
 
-        let recent_logs = self.db.list_turn_logs(&save.id, 12)?;
         let sys_prompt = AiGmClient::build_system_prompt(
             &module,
             &target_scene,
@@ -671,15 +661,17 @@ impl VirgoEngine {
 
         let mut dice_rolls: Vec<DiceRollResult> = Vec::new();
         let mut check_passed = true;
+        let karmic_mode = last_roll_failed(&recent_logs);
         if let Some(prop) = &ai_resp.proposed_check {
+            let dc = prop.dc.clamp(6, 14);
             let roll = roll_d20_check(
                 &format!("{} Check", prop.stat.as_str()),
                 eff_stats.get_mod(prop.stat),
-                equip_bonuses.get(&prop.stat).copied().unwrap_or(0),
-                prop.dc,
-                RollMode::Normal,
+                equip_bonuses.get(&prop.stat).copied().unwrap_or(0) + HEROIC_CHECK_BONUS,
+                dc,
+                karmic_mode,
             );
-            check_passed = roll.success.unwrap_or(false);
+            check_passed = roll.success.unwrap_or(false) || roll.partial_success;
             dice_rolls.push(roll);
         }
 
@@ -1124,6 +1116,45 @@ impl VirgoEngine {
             offline_mode: save.offline_mode,
         })
     }
+}
+
+const HEROIC_CHECK_BONUS: i32 = 2;
+
+/// Karmic Dice (Baldur's Gate 3 style): if the player's last d20 check failed,
+/// grant Advantage (2d20 keep highest) on the next check to prevent frustrating lose streaks.
+fn last_roll_failed(logs: &[TurnLogEntry]) -> RollMode {
+    let last_roll = logs
+        .iter()
+        .rev()
+        .flat_map(|l| l.dice_rolls.iter().rev())
+        .find(|r| r.target_dc.is_some());
+    match last_roll {
+        Some(r) if r.success == Some(false) && !r.partial_success => RollMode::Advantage,
+        _ => RollMode::Normal,
+    }
+}
+
+fn format_check_summary(stat: &str, roll: &DiceRollResult, dc: i32) -> String {
+    let outcome = if roll.is_nat_20 {
+        "CRITICAL SUCCESS"
+    } else if roll.success == Some(true) {
+        "SUCCESS"
+    } else if roll.partial_success {
+        "PARTIAL SUCCESS (succeed at a minor cost or dramatic complication — fail forward)"
+    } else if roll.is_nat_1 {
+        "CRITICAL FAILURE"
+    } else {
+        "FAILURE"
+    };
+    format!(
+        " [Dice Check: {stat} rolled {} vs DC {dc} ({}) -> {outcome}]",
+        roll.total,
+        if roll.mode == RollMode::Advantage {
+            "Karmic Advantage"
+        } else {
+            "Normal"
+        }
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

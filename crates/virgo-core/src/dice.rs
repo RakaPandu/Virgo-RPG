@@ -106,6 +106,8 @@ pub struct DiceRollResult {
     pub total: i32,
     pub target_dc: Option<i32>,
     pub success: Option<bool>,
+    #[serde(default)]
+    pub partial_success: bool,
     pub is_nat_20: bool,
     pub is_nat_1: bool,
     pub mode: RollMode,
@@ -136,6 +138,7 @@ pub fn roll_dice_expr(expr: &DiceExpr, label: &str) -> DiceRollResult {
         total,
         target_dc: None,
         success: None,
+        partial_success: false,
         mode: RollMode::Normal,
     }
 }
@@ -179,6 +182,7 @@ pub fn roll_d20_check(
     } else {
         total >= target_dc
     };
+    let partial_success = !success && !is_nat_1 && total >= target_dc - 2;
 
     DiceRollResult {
         label: label.to_string(),
@@ -200,6 +204,7 @@ pub fn roll_d20_check(
         total,
         target_dc: Some(target_dc),
         success: Some(success),
+        partial_success,
         is_nat_20,
         is_nat_1,
         mode,

@@ -198,6 +198,8 @@ impl AiGmClient {
              - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (300–500 words)** per turn.\n\
              - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point.\n\
              - ALWAYS generate 3 to 4 contextual `choices` matching what JUST happened in your narration (mix of narrative, stat checks with `check_stat`/`check_dc`, combat/skill moves, or item use).\n\
+             - FAIR DC SCALE: Easy `7-8`, Normal `9-10`, Hard `12`, Heroic `14`. NEVER emit DC above 14 (players are heroic protagonists, not clumsy).\n\
+             - If Rust reports a `PARTIAL SUCCESS`, narrate the player succeeding at their goal with a minor cost, complication, or playful friction (fail forward—never flatly block progress).\n\
              - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending` with `{{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}}`.\n\
              - ALWAYS include an `emotion` field (`neutral`, `happy`, `angry`, `sad`, `surprised`, `blushing`, or `smug`) on every `npc_dialogue` line reflecting the NPC's reaction to what just happened.\n\
              - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls and state mutations.\n\
