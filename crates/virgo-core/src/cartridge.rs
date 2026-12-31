@@ -250,6 +250,31 @@ fn parse_manifest(raw: &str, issues: &mut Vec<ValidationIssue>) -> Option<Manife
         _ => InventoryMode::Slots,
     };
 
+    let mode = match get_str(map, "mode").to_ascii_lowercase().as_str() {
+        "narrative" | "non_combat" | "non-combat" | "slice_of_life" => {
+            crate::models::CampaignMode::Narrative
+        }
+        _ => crate::models::CampaignMode::Combat,
+    };
+    let hp_label = {
+        let s = get_str(map, "hp_label");
+        if s.is_empty() { "HP".to_string() } else { s }
+    };
+    let currency_label = {
+        let s = get_str(map, "currency_label");
+        if s.is_empty() { "g".to_string() } else { s }
+    };
+    let mut slot_labels = BTreeMap::new();
+    if let Some(Value::Mapping(sm)) = map.get(Value::String("slot_labels".to_string())) {
+        for (k, v) in sm {
+            if let (Some(sk), Some(lv)) = (k.as_str(), v.as_str()) {
+                if let Some(slot) = EquipmentSlot::from_str_insensitive(sk) {
+                    slot_labels.insert(slot, lv.to_string());
+                }
+            }
+        }
+    }
+
     Some(Manifest {
         id,
         title,
@@ -271,6 +296,10 @@ fn parse_manifest(raw: &str, issues: &mut Vec<ValidationIssue>) -> Option<Manife
             if a.is_empty() { "#D4AF37".to_string() } else { a }
         },
         start_scene,
+        mode,
+        hp_label,
+        currency_label,
+        slot_labels,
         inventory_mode: inv_mode,
         inventory_capacity: get_i64(map, "inventory_capacity", 20).max(1) as u32,
         starting_gold: get_i64(map, "starting_gold", 0),

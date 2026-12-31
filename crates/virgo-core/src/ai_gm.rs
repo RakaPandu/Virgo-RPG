@@ -1,7 +1,8 @@
 use crate::error::VirgoError;
 use crate::models::{
-    AiGmResponse, AppConfig, CharacterState, EquipmentSlot, FlagValue, InventoryEntry,
-    LlmProvider, SafetyThreshold, SceneDef, StatBlock, StoryArcPhase, StoryModule, TurnLogEntry,
+    AiGmResponse, AppConfig, CampaignMode, CharacterState, EquipmentSlot, FlagValue,
+    InventoryEntry, LlmProvider, SafetyThreshold, SceneDef, StatBlock, StoryArcPhase, StoryModule,
+    TurnLogEntry,
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,10 @@ impl AiGmClient {
         inventory: &[InventoryEntry],
         flags: &BTreeMap<String, FlagValue>,
         pinned_memories: &[String],
+        story_summary: &str,
+        reputation_tags: &[String],
+        day_number: u32,
+        time_of_day: &str,
         turn_number: u32,
         arc_phase: StoryArcPhase,
     ) -> String {
@@ -157,6 +162,11 @@ impl AiGmClient {
             .choices
             .iter()
             .filter_map(|c| c.next_scene.as_deref())
+            .collect();
+        let item_catalog: Vec<String> = module
+            .items
+            .values()
+            .map(|it| format!("{}|{}|{:?}|{}", it.id, it.name, it.category, it.value))
             .collect();
         let gear: Vec<String> = equipment
             .iter()
@@ -183,6 +193,26 @@ impl AiGmClient {
                 pinned_memories.join("\n- ")
             )
         };
+        let summary_block = if story_summary.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\nPREVIOUSLY ON (Long-Term Memory):\n{story_summary}\n")
+        };
+        let rep_block = if reputation_tags.is_empty() {
+            "None yet".to_string()
+        } else {
+            reputation_tags.join(", ")
+        };
+        let mode_guidance = match module.manifest.mode {
+            CampaignMode::Combat => {
+                "CAMPAIGN MODE: COMBAT RPG — Balance exploration, dialogue, tactical skill checks, gear upgrades, and combat encounters."
+            }
+            CampaignMode::Narrative => {
+                "CAMPAIGN MODE: NON-COMBAT NARRATIVE — Do NOT force physical combat. Focus on social drama, relationships, secrets, investigation, humor, and emotional choices. Treat HP/Composure loss as embarrassment, fatigue, stress, or tension, and recovery as rest, coffee, gifts, or heartfelt moments."
+            }
+        };
+        let (min_dc, max_dc) = crate::rules::dc_bounds(character.level);
+        let needs_recap = turn_number > 1 && turn_number % 15 == 0;
 
         let arc_guidance = match arc_phase {
             StoryArcPhase::Setup => "ARC PHASE: SETUP — Take your time. Establish atmosphere, character dynamics, quiet moments, and early mysteries naturally. Do NOT rush toward conflict resolution.",
@@ -193,32 +223,39 @@ impl AiGmClient {
 
         format!(
             "You are the live AI Game Master for the RPG campaign '{}' ({}).\n\
+             {mode_guidance}\n\
              World Lore & Tone:\n{}\n\n\
              Key NPCs & Voices:\n{}\n\n\
              Current Scene Spine: {} ({})\nGM Notes (Blueprint): {}\nScene Reference: {}\n\n\
-             Story Progress: Turn {} / ~{} soft target\n{}\n\n\
-             Player Character: {} ({}) | HP {}/{} | AC {} | Gold {}g\n\
+             Time: Day {} · {} | Story Progress: Turn {} / ~{} soft target\n{}\n\n\
+             Player Character: {} ({}) | Lv.{} | {} {}/{} | AC {} | {} {}\n\
              Stats: STR {} DEX {} CON {} INT {} WIS {} CHA {}\n\
-             Equipped: [{}]\nInventory: [{}]\nActive Flags: [{}]\n{}\n\
-             Allowed flag IDs: [{}]\nNext blueprint scenes: [{}]\n\n\
+             Reputation Echoes (minor NPCs react to these): [{}]\n\
+             Equipped: [{}]\nInventory: [{}]\nActive Flags: [{}]\n{}{}\n\
+             Allowed flag IDs: [{}]\nItem catalog (id|name|category|value): [{}]\nNext blueprint scenes: [{}]\n\n\
              ELASTIC SPINE STORYTELLING RULES:\n\
-             - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, combat skills, tactical maneuvers, and organic sub-scenes.\n\
-             - Stay anchored to the campaign's lore, NPC personalities, declared flags/items, and chapter direction.\n\
+             - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, tactical maneuvers, and organic sub-scenes.\n\
+             - Stay anchored to the campaign's lore, NPC personalities, time of day, declared flags/items, and chapter direction.\n\
              - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (300–500 words)** per turn.\n\
              - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point.\n\
              - ALWAYS generate 3 to 4 contextual `choices` matching what JUST happened in your narration (mix of narrative, stat checks with `check_stat`/`check_dc`, combat/skill moves, or item use).\n\
-             - FAIR DC SCALE: Easy `7-8`, Normal `9-10`, Hard `12`, Heroic `14`. NEVER emit DC above 14 (players are heroic protagonists, not clumsy).\n\
+             - CALIBRATED DC SCALE for Lv.{}: Easy `8`, Normal `10`, Hard `12-13`, Heroic `14-15` (Hard bounds: `{min_dc}-{max_dc}`). Adjust slightly harder during Climax/Finale.\n\
              - If Rust reports a `PARTIAL SUCCESS`, narrate the player succeeding at their goal with a minor cost, complication, or playful friction (fail forward—never flatly block progress).\n\
-             - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending` with `{{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}}`.\n\
-             - ALWAYS include an `emotion` field (`neutral`, `happy`, `angry`, `sad`, `surprised`, `blushing`, or `smug`) on every `npc_dialogue` line reflecting the NPC's reaction to what just happened.\n\
+             - ALWAYS include an `emotion` field (`neutral`, `happy`, `angry`, `sad`, `surprised`, `blushing`, or `smug`) on every `npc_dialogue` line reflecting the NPC's reaction.\n\
+             - Optional metadata: set `shop_open: true` when visiting a shop/cafe/market/broker; set `reputation_tag` (1 word like Merciful/Sweet/Smooth/Blunt/Tactical) when player makes a defining move; emit `codex_entry` when discovering a major location/clue/secret/faction.{}\n\
+             - When the player picks an ending choice (`is_ending: true`) or the story clearly finishes, populate `ending`.\n\
              - Never invent undeclared flag IDs or item IDs. Rust validates and executes all dice rolls and state mutations.\n\
              - Return ONLY valid JSON matching:\n\
                {{\"narration\":\"...\",\"npc_dialogue\":[{{\"speaker\":\"...\",\"line\":\"...\",\"emotion\":\"neutral|happy|angry|sad|surprised|blushing|smug\"}}],\
-                 \"choices\":[{{\"id\":\"c1\",\"label\":\"...\",\"kind\":\"narrative|check|combat|item|ending\",\"check_stat\":null or \"STR|DEX|CON|INT|WIS|CHA\",\"check_dc\":null or 12,\"is_ending\":false}}],\
+                 \"choices\":[{{\"id\":\"c1\",\"label\":\"...\",\"kind\":\"narrative|check|combat|item|ending\",\"check_stat\":null or \"STR|DEX|CON|INT|WIS|CHA\",\"check_dc\":null or 10,\"is_ending\":false}}],\
                  \"ending\":null or {{\"title\":\"...\",\"outcome\":\"victory|bittersweet|fallen\",\"epilogue\":\"...\"}},\
-                 \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":12,\"reason\":\"...\"}},\
+                 \"proposed_check\":null or {{\"stat\":\"STR|DEX|CON|INT|WIS|CHA\",\"dc\":10,\"reason\":\"...\"}},\
                  \"proposed_effects\":[{{\"type\":\"set_flag|add_gold|add_hp|add_item|remove_item\",\"id\":\"...\",\"value\":...}}],\
-                 \"next_scene_id\":null or \"scene_id\"}}",
+                 \"next_scene_id\":null or \"scene_id\",\
+                 \"shop_open\":false,\
+                 \"reputation_tag\":null or \"Sweet\",\
+                 \"codex_entry\":null or {{\"title\":\"...\",\"category\":\"Location|Clue|Faction|NPC\",\"summary\":\"...\"}},\
+                 \"story_summary_update\":null or \"3-4 sentence recap of key events so far\"}}",
             module.manifest.title,
             module.manifest.genre,
             module.world_lore.chars().take(1400).collect::<String>(),
@@ -227,27 +264,41 @@ impl AiGmClient {
             scene.id,
             scene.gm_notes,
             scene.narration,
+            day_number,
+            time_of_day,
             turn_number,
             module.manifest.target_turns,
             arc_guidance,
             character.name,
             character.background_name,
+            character.level,
+            module.manifest.hp_label,
             character.hp,
             character.max_hp,
             ac,
             character.gold,
+            module.manifest.currency_label,
             effective_stats.str_stat,
             effective_stats.dex_stat,
             effective_stats.con_stat,
             effective_stats.int_stat,
             effective_stats.wis_stat,
             effective_stats.cha_stat,
+            rep_block,
             gear.join(", "),
             inv.join(", "),
             active_flags.join(", "),
             pins_block,
+            summary_block,
             valid_flags.join(", "),
+            item_catalog.join("; "),
             valid_scenes.join(", "),
+            character.level,
+            if needs_recap {
+                " IMPORTANT: Populate `story_summary_update` with a concise 3-4 sentence recap of key plot points, promises, secrets, and relationships so far."
+            } else {
+                ""
+            },
         )
     }
 

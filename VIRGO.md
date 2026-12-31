@@ -53,6 +53,18 @@ language: "en"               # "en" | "id"
 genre: "Dark Fantasy"
 accent_color: "#C85A32"      # Hex color for chapter badge & HP accent
 start_scene: "ch01_gate"     # Must match a ## <scene_id> in chapters/*.md
+mode: "combat"               # "combat" (default) | "narrative" (non-combat social/drama/mystery)
+hp_label: "HP"               # e.g. "HP" | "Composure" | "Energy" | "Mood"
+currency_label: "g"          # e.g. "g" | "Credits" | "K" | "Rp"
+slot_labels:                 # optional overrides for the 8 equipment slots
+  head: "Head"
+  body: "Body"
+  main_hand: "Main Hand"
+  off_hand: "Off Hand"
+  hands: "Hands"
+  feet: "Feet"
+  accessory_1: "Ring 1"
+  accessory_2: "Ring 2"
 inventory_mode: "slots"      # "slots" | "weight"
 inventory_capacity: 20
 starting_gold: 25

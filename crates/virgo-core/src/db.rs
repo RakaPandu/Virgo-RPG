@@ -1,7 +1,7 @@
 use crate::error::VirgoError;
 use crate::models::{
-    AppConfig, CharacterState, CombatState, DynamicChoice, EndingSummary, EquipmentSlot, FlagValue,
-    InventoryEntry, ModuleSummary, SaveSummary, TurnLogEntry,
+    AppConfig, CharacterState, CodexEntry, CombatState, DynamicChoice, EndingSummary,
+    EquipmentSlot, FlagValue, InventoryEntry, ModuleSummary, SaveSummary, TurnLogEntry,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection};
@@ -24,6 +24,11 @@ pub struct StoredSave {
     pub checkpoint_json: Option<String>,
     pub hero_points: u32,
     pub pinned_memories: Vec<String>,
+    pub story_summary: String,
+    pub prev_turn_json: Option<String>,
+    pub reputation_tags: Vec<String>,
+    pub codex: Vec<CodexEntry>,
+    pub shop_open: bool,
     pub offline_mode: bool,
     pub updated_at: String,
 }
@@ -123,6 +128,25 @@ impl Database {
             "ALTER TABLE saves ADD COLUMN pinned_memories_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN story_summary TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = self
+            .conn
+            .execute("ALTER TABLE saves ADD COLUMN prev_turn_json TEXT", []);
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN reputation_tags_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN codex_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE saves ADD COLUMN shop_open INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
         Ok(())
     }
 
@@ -210,11 +234,13 @@ impl Database {
             .map(serde_json::to_string)
             .transpose()?;
         let pinned_json = serde_json::to_string(&save.pinned_memories)?;
+        let rep_json = serde_json::to_string(&save.reputation_tags)?;
+        let codex_json = serde_json::to_string(&save.codex)?;
         let now = Utc::now().to_rfc3339();
 
         self.conn.execute(
-            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, hero_points, pinned_memories_json, offline_mode, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            "INSERT INTO saves (id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, hero_points, pinned_memories_json, story_summary, prev_turn_json, reputation_tags_json, codex_json, shop_open, offline_mode, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              ON CONFLICT(id) DO UPDATE SET
                slot_name = excluded.slot_name,
                character_json = excluded.character_json,
@@ -228,6 +254,11 @@ impl Database {
                checkpoint_json = excluded.checkpoint_json,
                hero_points = excluded.hero_points,
                pinned_memories_json = excluded.pinned_memories_json,
+               story_summary = excluded.story_summary,
+               prev_turn_json = excluded.prev_turn_json,
+               reputation_tags_json = excluded.reputation_tags_json,
+               codex_json = excluded.codex_json,
+               shop_open = excluded.shop_open,
                offline_mode = excluded.offline_mode,
                updated_at = excluded.updated_at",
             params![
@@ -245,6 +276,11 @@ impl Database {
                 save.checkpoint_json,
                 save.hero_points as i64,
                 pinned_json,
+                save.story_summary,
+                save.prev_turn_json,
+                rep_json,
+                codex_json,
+                if save.shop_open { 1 } else { 0 },
                 if save.offline_mode { 1 } else { 0 },
                 now
             ],
@@ -256,7 +292,7 @@ impl Database {
         let row = self
             .conn
             .query_row(
-                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, hero_points, pinned_memories_json, offline_mode, updated_at
+                "SELECT id, module_id, slot_name, character_json, current_scene_id, flags_json, inventory_json, equipment_json, combat_json, dynamic_choices_json, ending_json, checkpoint_json, hero_points, pinned_memories_json, story_summary, prev_turn_json, reputation_tags_json, codex_json, shop_open, offline_mode, updated_at
                  FROM saves WHERE id = ?1",
                 params![save_id],
                 |r| {
@@ -275,8 +311,13 @@ impl Database {
                         r.get::<_, Option<String>>(11)?,
                         r.get::<_, i64>(12)?,
                         r.get::<_, String>(13)?,
-                        r.get::<_, i32>(14)?,
-                        r.get::<_, String>(15)?,
+                        r.get::<_, String>(14)?,
+                        r.get::<_, Option<String>>(15)?,
+                        r.get::<_, String>(16)?,
+                        r.get::<_, String>(17)?,
+                        r.get::<_, i32>(18)?,
+                        r.get::<_, i32>(19)?,
+                        r.get::<_, String>(20)?,
                     ))
                 },
             )
@@ -297,8 +338,13 @@ impl Database {
             checkpoint_json: row.11,
             hero_points: row.12.max(0) as u32,
             pinned_memories: serde_json::from_str(&row.13).unwrap_or_default(),
-            offline_mode: row.14 != 0,
-            updated_at: row.15,
+            story_summary: row.14,
+            prev_turn_json: row.15,
+            reputation_tags: serde_json::from_str(&row.16).unwrap_or_default(),
+            codex: serde_json::from_str(&row.17).unwrap_or_default(),
+            shop_open: row.18 != 0,
+            offline_mode: row.19 != 0,
+            updated_at: row.20,
         })
     }
 
@@ -318,6 +364,9 @@ impl Database {
                 hp: 0,
                 max_hp: 0,
                 gold: 0,
+                level: 1,
+                xp: 0,
+                unspent_stat_points: 0,
             });
             Ok(SaveSummary {
                 id: r.get(0)?,
@@ -356,6 +405,16 @@ impl Database {
             self.append_turn_log(&new_id, &log)?;
         }
         Ok(new_id)
+    }
+
+    pub fn delete_last_turn_log(&self, save_id: &str) -> Result<(), VirgoError> {
+        self.conn.execute(
+            "DELETE FROM turn_logs WHERE id = (
+                SELECT id FROM turn_logs WHERE save_id = ?1 ORDER BY turn_number DESC LIMIT 1
+            )",
+            params![save_id],
+        )?;
+        Ok(())
     }
 
     pub fn next_turn_number(&self, save_id: &str) -> Result<u32, VirgoError> {

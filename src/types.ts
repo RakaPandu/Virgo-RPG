@@ -194,12 +194,24 @@ export interface EndingSummary {
   epilogue: string;
 }
 
+export type CampaignMode = "combat" | "narrative";
+
+export interface CodexEntry {
+  title: string;
+  category: string;
+  summary: string;
+}
+
 export interface GameStateSnapshot {
   save_id: string;
   slot_name: string;
   module_id: string;
   module_title: string;
   accent_color: string;
+  mode: CampaignMode;
+  hp_label: string;
+  currency_label: string;
+  slot_labels: Partial<Record<EquipmentSlot, string>>;
   character: {
     name: string;
     background_id: string;
@@ -207,6 +219,9 @@ export interface GameStateSnapshot {
     hp: number;
     max_hp: number;
     gold: number;
+    level: number;
+    xp: number;
+    unspent_stat_points: number;
     base_stats: StatBlock;
   };
   effective_stats: StatBlock;
@@ -233,6 +248,15 @@ export interface GameStateSnapshot {
   has_checkpoint: boolean;
   hero_points: number;
   pinned_memories: string[];
+  story_summary: string;
+  reputation_tags: string[];
+  codex: CodexEntry[];
+  shop_open: boolean;
+  can_undo: boolean;
+  day_number: number;
+  time_of_day: string;
+  next_level_xp: number;
+  leveled_up_to: number | null;
   active_combat: CombatState | null;
   last_dice_rolls: DiceRollResult[];
   recent_logs: TurnLogEntry[];

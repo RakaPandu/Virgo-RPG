@@ -3,7 +3,8 @@ use crate::error::VirgoError;
 use crate::expr::{eval_condition, EvalContext};
 use crate::models::{
     CharacterState, ChoiceDef, CombatState, EffectOp, EquipmentSlot, FlagType, FlagValue,
-    InventoryEntry, InventoryMode, ItemDef, ResolvedChoice, StatBlock, StatKind, StoryModule,
+    InventoryEntry, InventoryMode, ItemCategory, ItemDef, ResolvedChoice, StatBlock, StatKind,
+    StoryModule,
 };
 use std::collections::BTreeMap;
 
@@ -452,4 +453,124 @@ pub fn resolve_combat_flee(
     } else {
         (CombatOutcome::Ongoing(summary), rolls)
     }
+}
+
+/// Calibrated proficiency bonus that scales smoothly with player level (avoids trivializing late-game checks).
+pub fn proficiency_bonus(level: u32) -> i32 {
+    if level <= 2 {
+        1
+    } else if level <= 5 {
+        2
+    } else {
+        3
+    }
+}
+
+/// Calibrated DC clamp bounds scaled to player level so early game is fair and late game stays tense.
+pub fn dc_bounds(level: u32) -> (i32, i32) {
+    let max_dc = (13 + (level / 2) as i32).min(17);
+    (7, max_dc)
+}
+
+/// Derives Day N & Time-of-Day automatically from turn_number (3 turns per phase, 12 turns per day).
+pub fn compute_day_time(turn_number: u32) -> (u32, &'static str) {
+    let zero_based = turn_number.saturating_sub(1);
+    let day = (zero_based / 12) + 1;
+    let phase = match (zero_based % 12) / 3 {
+        0 => "Morning",
+        1 => "Afternoon",
+        2 => "Evening",
+        _ => "Night",
+    };
+    (day, phase)
+}
+
+pub fn next_level_xp(level: u32) -> u32 {
+    level.max(1) * 100
+}
+
+/// Awards XP, handling multi-level-ups cleanly (+4 max_hp, +4 heal, +1 unspent_stat_points per level).
+pub fn award_xp(character: &mut CharacterState, amount: u32) -> Option<u32> {
+    character.xp = character.xp.saturating_add(amount);
+    let mut leveled = None;
+    while character.xp >= next_level_xp(character.level) {
+        let cost = next_level_xp(character.level);
+        character.xp -= cost;
+        character.level = character.level.saturating_add(1);
+        character.max_hp = character.max_hp.saturating_add(4);
+        character.hp = (character.hp + 4).min(character.max_hp);
+        character.unspent_stat_points = character.unspent_stat_points.saturating_add(1);
+        leveled = Some(character.level);
+    }
+    leveled
+}
+
+/// Purchases an item from the module catalog using currency, enforcing gold & inventory capacity.
+pub fn buy_item(
+    character: &mut CharacterState,
+    inventory: &mut Vec<InventoryEntry>,
+    item_id: &str,
+    items: &BTreeMap<String, ItemDef>,
+    mode: InventoryMode,
+    capacity: u32,
+) -> Result<String, VirgoError> {
+    let def = items
+        .get(item_id)
+        .ok_or_else(|| VirgoError::NotFound(format!("Item '{item_id}' not found")))?;
+    if def.value <= 0 {
+        return Err(VirgoError::RuleViolation(format!(
+            "'{}' is not for sale",
+            def.name
+        )));
+    }
+    if character.gold < def.value {
+        return Err(VirgoError::RuleViolation(format!(
+            "Not enough currency for '{}' (need {})",
+            def.name, def.value
+        )));
+    }
+    let cost = match mode {
+        InventoryMode::Slots => {
+            if def.stackable && inventory.iter().any(|e| e.item_id == item_id) {
+                0
+            } else {
+                1
+            }
+        }
+        InventoryMode::Weight => def.weight,
+    };
+    if inventory_used(inventory, items, mode) + cost > capacity {
+        return Err(VirgoError::RuleViolation(
+            "Inventory is full — make room before buying".to_string(),
+        ));
+    }
+    character.gold -= def.value;
+    add_item_to_inventory(inventory, item_id, 1, items);
+    Ok(def.name.clone())
+}
+
+/// Sells 1 unit of an item back for 50% of its value (quest items cannot be sold).
+pub fn sell_item(
+    character: &mut CharacterState,
+    inventory: &mut Vec<InventoryEntry>,
+    item_id: &str,
+    items: &BTreeMap<String, ItemDef>,
+) -> Result<(String, i64), VirgoError> {
+    let def = items
+        .get(item_id)
+        .ok_or_else(|| VirgoError::NotFound(format!("Item '{item_id}' not found")))?;
+    if def.category == ItemCategory::Quest {
+        return Err(VirgoError::RuleViolation(
+            "Quest / Key items cannot be sold".to_string(),
+        ));
+    }
+    if !remove_item_from_inventory(inventory, item_id, 1) {
+        return Err(VirgoError::RuleViolation(format!(
+            "'{}' is not in inventory",
+            def.name
+        )));
+    }
+    let resale = (def.value / 2).max(1);
+    character.gold += resale;
+    Ok((def.name.clone(), resale))
 }

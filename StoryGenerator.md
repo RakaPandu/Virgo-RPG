@@ -56,7 +56,19 @@ title: "Campaign Title"
 version: "1.0.0"
 author: "Raka"
 language: "en"               # "en" | "id"
-genre: "Dark Fantasy"        # e.g. Dark Fantasy | Mecha Sci-Fi | Noir
+genre: "Dark Fantasy"        # e.g. Dark Fantasy | Mecha Sci-Fi | Slice-of-Life | Noir
+mode: "combat"               # "combat" (default) | "narrative" (non-combat social/drama/mystery)
+hp_label: "HP"               # combat: "HP" | non-combat: "Composure" / "Energy" / "Mood"
+currency_label: "g"          # combat: "g" / "Credits" | non-combat: "K" / "Rp"
+slot_labels:                 # optional overrides for the 8 equipment slots
+  head: "Head"
+  body: "Body"
+  main_hand: "Main Hand"
+  off_hand: "Off Hand"
+  hands: "Hands"
+  feet: "Feet"
+  accessory_1: "Ring 1"
+  accessory_2: "Ring 2"
 accent_color: "#C85A32"      # hex color
 start_scene: "ch01_opening"  # MUST match a ## <scene_id> in chapters/*.md
 inventory_mode: "slots"      # "slots" | "weight"
@@ -66,6 +78,14 @@ target_turns: 100            # soft arc pacing target (never hard-locks player)
 ---
 Two-sentence atmospheric synopsis displayed on the Library card.
 ```
+
+**Dual-Mode (`combat` vs `narrative`) & 4 Item Acquisition Paths:**
+- In `mode: "narrative"`, do **not** force physical combat. Treat `hp_label` (Composure/Energy/Mood) drops as awkwardness, fatigue, conflict, or secrets exposed, and recovery as coffee, rest, gifts, or heartfelt moments.
+- Design items with realistic `value` (> 0 for shoppable items) so players can obtain them via all 4 paths:
+  1. **Shop / Cafe / Market** (`buy_item` / `sell_item` — e.g., weapons/armor for Combat, or outfits, coffee, books, gifts, accessories for Non-Combat).
+  2. **NPC Gifts** (when Bond/trust rises or after personal moments).
+  3. **Investigation / Discovery** (`INT`/`WIS` checks for clues, keys, relics, lost items).
+  4. **Barter / Treating NPCs** (trade items or spend currency on food/hangouts to raise Bond).
 
 ### 2. `world.md`
 Write concise but vivid world lore, factions, tone, magic/tech rules, and writing directives for the live AI Game Master.

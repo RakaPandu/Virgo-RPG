@@ -63,6 +63,14 @@ export const api = {
       equipBonus,
       targetDc,
     }),
+  buyItem: (saveId: string, itemId: string) =>
+    invoke<GameStateSnapshot>("buy_item", { saveId, itemId }),
+  sellItem: (saveId: string, itemId: string) =>
+    invoke<GameStateSnapshot>("sell_item", { saveId, itemId }),
+  undoLastTurn: (saveId: string) =>
+    invoke<GameStateSnapshot>("undo_last_turn", { saveId }),
+  spendStatPoint: (saveId: string, stat: string) =>
+    invoke<GameStateSnapshot>("spend_stat_point", { saveId, stat }),
   forkSave: (sourceSaveId: string, newSlotName: string) =>
     invoke<string>("fork_save", { sourceSaveId, newSlotName }),
   surviveWithPrice: (saveId: string) =>

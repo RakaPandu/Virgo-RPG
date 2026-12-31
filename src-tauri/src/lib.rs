@@ -241,6 +241,61 @@ async fn toggle_pin_memory(
 }
 
 #[tauri::command]
+async fn buy_item(
+    state: State<'_, AppState>,
+    save_id: String,
+    item_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .buy_item(&save_id, &item_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn sell_item(
+    state: State<'_, AppState>,
+    save_id: String,
+    item_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .sell_item(&save_id, &item_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn undo_last_turn(
+    state: State<'_, AppState>,
+    save_id: String,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .undo_last_turn(&save_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn spend_stat_point(
+    state: State<'_, AppState>,
+    save_id: String,
+    stat: virgo_core::models::StatKind,
+) -> Result<GameStateSnapshot, String> {
+    state
+        .engine
+        .lock()
+        .await
+        .spend_stat_point(&save_id, stat)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn spend_hero_point_reroll(
     state: State<'_, AppState>,
     save_id: String,
@@ -461,6 +516,10 @@ pub fn run() {
             dismiss_ending,
             reload_checkpoint,
             toggle_pin_memory,
+            buy_item,
+            sell_item,
+            undo_last_turn,
+            spend_stat_point,
             spend_hero_point_reroll,
             fork_save,
             survive_with_price,

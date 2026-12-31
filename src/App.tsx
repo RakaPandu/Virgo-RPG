@@ -11,10 +11,12 @@ import {
   Lock,
   Pin,
   Plus,
+  RotateCcw,
   ScrollText,
   Send,
   Settings,
   Shield,
+  ShoppingBag,
   Sparkles,
   Swords,
   Trash2,
@@ -72,6 +74,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [sceneArtUrl, setSceneArtUrl] = useState<string | null>(null);
   const [diceModal, setDiceModal] = useState<DiceRollResult | null>(null);
+  const [showShop, setShowShop] = useState(false);
   const [cacheBytes, setCacheBytes] = useState(0);
   const [aiError, setAiError] = useState<string | null>(null);
   const [lastRetry, setLastRetry] = useState<(() => Promise<void>) | null>(null);
@@ -169,7 +172,14 @@ export default function App() {
   };
 
   const applySnapshot = (next: GameStateSnapshot, showRoll = false) => {
+    const prevLevel = snap?.character.level;
     setSnap(next);
+    if (prevLevel && next.character.level > prevLevel) {
+      fx.crit();
+      setFlash("gold");
+      setTimeout(() => setFlash(null), 600);
+      notify(`LEVEL UP! Lv. ${next.character.level} (+4 max ${next.hp_label}, +1 Stat Point)`);
+    }
     if (showRoll && next.last_dice_rolls.length > 0) {
       const r = next.last_dice_rolls[0];
       setDiceModal(r);
@@ -348,6 +358,16 @@ export default function App() {
                 notify(String(e));
               }
             }}
+            onUndo={async () => {
+              try {
+                const s = await api.undoLastTurn(snap.save_id);
+                setSnap(s);
+                notify("Rewound 1 turn.");
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
+            onOpenShop={() => setShowShop(true)}
             onCombatAction={async (action, itemId) => {
               setBusy(true);
               try {
@@ -387,6 +407,15 @@ export default function App() {
                 notify(String(e));
               }
             }}
+            onSpendStat={async (stat) => {
+              try {
+                applySnapshot(await api.spendStatPoint(snap.save_id, stat));
+                fx.success();
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
+            onOpenShop={() => setShowShop(true)}
           />
         )}
 
@@ -656,6 +685,99 @@ export default function App() {
               >
                 Keep Playing (Post-Game)
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shop / Market Modal */}
+      {showShop && snap && activeModule && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center">
+          <div className="w-full max-w-[430px] max-h-[82vh] overflow-y-auto rounded-t-2xl bg-[#1F1B15] border-t border-[#F2C36B]/60 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-[#F2C36B]">
+                  {snap.mode === "narrative" ? "Kafe & Toko" : "Shop / Market"}
+                </h2>
+                <p className="font-mono text-xs text-[#DCC399]">
+                  Balance: {snap.character.gold}
+                  {snap.currency_label}
+                </p>
+              </div>
+              <button
+                onClick={() => setShowShop(false)}
+                className="p-2 rounded-full bg-[#2E2923] text-[#EAE1D7]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#9B8F7E]">
+                Buy Items
+              </div>
+              {Object.values(activeModule.items)
+                .filter((it) => it.value > 0)
+                .map((it) => (
+                  <div
+                    key={it.id}
+                    className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#EAE1D7] truncate">{it.name}</div>
+                      <div className="text-[10px] text-[#9B8F7E] capitalize">{it.category}</div>
+                    </div>
+                    <button
+                      disabled={snap.character.gold < it.value}
+                      onClick={async () => {
+                        try {
+                          applySnapshot(await api.buyItem(snap.save_id, it.id));
+                          fx.success();
+                          notify(`Bought ${it.name}.`);
+                        } catch (e) {
+                          notify(String(e));
+                        }
+                      }}
+                      className="shrink-0 px-2.5 py-1 rounded bg-[#F2C36B] text-[#412D00] text-xs font-bold disabled:opacity-40"
+                    >
+                      {it.value}
+                      {snap.currency_label}
+                    </button>
+                  </div>
+                ))}
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#9B8F7E]">
+                Sell (50% Value)
+              </div>
+              {snap.inventory
+                .map((e) => ({ e, d: activeModule.items[e.item_id] }))
+                .filter((x) => x.d && x.d.category !== "quest")
+                .map(({ e, d }, idx) => (
+                  <div
+                    key={`${e.item_id}-${idx}`}
+                    className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="text-xs text-[#EAE1D7] truncate">
+                      {d.name} {e.quantity > 1 ? `×${e.quantity}` : ""}
+                    </div>
+                    <button
+                      onClick={async () => {
+                        try {
+                          applySnapshot(await api.sellItem(snap.save_id, d.id));
+                          notify(`Sold ${d.name}.`);
+                        } catch (err) {
+                          notify(String(err));
+                        }
+                      }}
+                      className="shrink-0 px-2.5 py-1 rounded bg-[#231F19] border border-[#6EE7B7]/50 text-[#6EE7B7] text-xs font-bold"
+                    >
+                      +{Math.max(1, Math.floor(d.value / 2))}
+                      {snap.currency_label}
+                    </button>
+                  </div>
+                ))}
             </div>
           </div>
         </div>
@@ -1012,6 +1134,8 @@ function PlayView({
   onChoose,
   onFreeText,
   onTogglePin,
+  onUndo,
+  onOpenShop,
   onCombatAction,
 }: {
   snap: GameStateSnapshot;
@@ -1027,6 +1151,8 @@ function PlayView({
   onChoose: (choiceId: string) => void;
   onFreeText: (text: string) => void;
   onTogglePin: (text: string) => void;
+  onUndo: () => void;
+  onOpenShop: () => void;
   onCombatAction: (action: "attack" | "flee" | "use_item", itemId?: string) => void;
 }) {
   const [freeText, setFreeText] = useState("");
@@ -1100,6 +1226,27 @@ function PlayView({
           <span className="min-w-0 flex-1 truncate font-serif text-sm font-bold text-[#EAE1D7]">
             {snap.current_scene.chapter || snap.current_scene.title}
           </span>
+          {snap.can_undo && (
+            <button
+              disabled={busy}
+              onClick={onUndo}
+              className="shrink-0 p-1.5 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#DCC399]"
+              title="Undo Last Turn"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            onClick={onOpenShop}
+            className={`shrink-0 p-1.5 rounded-lg border ${
+              snap.shop_open
+                ? "bg-[#F2C36B]/20 border-[#F2C36B] text-[#F2C36B]"
+                : "bg-[#231F19] border-[#4E4637] text-[#DCC399]"
+            }`}
+            title={snap.mode === "narrative" ? "Kafe & Toko" : "Shop"}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+          </button>
           <button
             onClick={onOpenSettings}
             className="shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#2E2923] border-[#F2C36B]/70 text-[#F2C36B]"
@@ -1110,9 +1257,9 @@ function PlayView({
         </div>
 
         {/* Compact RPG HUD */}
-        <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-          <div className="flex-1 flex items-center gap-2">
-            <span className="text-[#FFB4AB] font-bold">HP</span>
+        <div className="flex items-center gap-2 text-xs font-mono tabular-nums flex-wrap">
+          <div className="flex-1 min-w-[110px] flex items-center gap-1.5">
+            <span className="text-[#FFB4AB] font-bold">{snap.hp_label}</span>
             <div className="flex-1 h-2 rounded-full bg-[#2E2923] overflow-hidden">
               <div className="h-full bg-[#C85A32]" style={{ width: `${hpPct}%` }} />
             </div>
@@ -1124,13 +1271,17 @@ function PlayView({
             <Shield className="w-3.5 h-3.5" /> {snap.ac}
           </span>
           <span className="flex items-center gap-1 text-[#F2C36B]">
-            <Coins className="w-3.5 h-3.5" /> {snap.character.gold}g
+            <Coins className="w-3.5 h-3.5" /> {snap.character.gold}
+            {snap.currency_label}
           </span>
           <span
             className="px-1.5 py-0.5 rounded bg-[#231F19] border border-[#F2C36B]/40 text-[#F2C36B] text-[10px] font-bold shrink-0"
             title="Hero Points (Reroll failed checks with Advantage)"
           >
             ★ {snap.hero_points}
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-[#231F19] border border-[#4E4637]/60 text-[#DCC399] text-[10px] shrink-0">
+            D{snap.day_number} · {snap.time_of_day}
           </span>
           <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
@@ -1436,12 +1587,16 @@ function CharacterView({
   onEquip,
   onUnequip,
   onUseItem,
+  onSpendStat,
+  onOpenShop,
 }: {
   snap: GameStateSnapshot;
   module: StoryModule;
   onEquip: (itemId: string) => void;
   onUnequip: (slot: EquipmentSlot) => void;
   onUseItem: (itemId: string) => void;
+  onSpendStat: (stat: StatKind) => void;
+  onOpenShop: () => void;
 }) {
   const [tab, setTab] = useState<"equip" | "inv">("equip");
   const [catFilter, setCatFilter] = useState<"all" | ItemCategory>("all");
@@ -1496,8 +1651,40 @@ function CharacterView({
           <p className="text-xs text-[#9B8F7E]">{snap.character.background_name}</p>
         </div>
         <div className="font-mono text-xs text-right tabular-nums text-[#D2C5B2] shrink-0">
-          <div>AC {snap.ac}</div>
-          <div className="text-[#F2C36B]">{snap.character.gold}g</div>
+          <div>Lv.{snap.character.level} · AC {snap.ac}</div>
+          <div className="text-[#F2C36B]">
+            {snap.character.gold}
+            {snap.currency_label}
+          </div>
+        </div>
+      </div>
+
+      {/* XP Progress Bar */}
+      <div className="rounded-lg bg-[#110E08] border border-[#4E4637]/60 p-2.5 space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] font-mono">
+          <span className="text-[#DCC399] font-bold">
+            XP {snap.character.xp} / {snap.next_level_xp}
+          </span>
+          {snap.character.unspent_stat_points > 0 ? (
+            <span className="text-[#F2C36B] font-bold">
+              +{snap.character.unspent_stat_points} Stat Pt
+            </span>
+          ) : (
+            <button
+              onClick={onOpenShop}
+              className="text-[#F2C36B] underline font-sans font-bold"
+            >
+              {snap.mode === "narrative" ? "Kafe & Toko" : "Shop"}
+            </button>
+          )}
+        </div>
+        <div className="h-1.5 rounded-full bg-[#2E2923] overflow-hidden">
+          <div
+            className="h-full bg-[#F2C36B]"
+            style={{
+              width: `${Math.min(100, (snap.character.xp / Math.max(1, snap.next_level_xp)) * 100)}%`,
+            }}
+          />
         </div>
       </div>
 
@@ -1524,6 +1711,7 @@ function CharacterView({
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2">
             {SLOT_LABELS.map(({ key, label }) => {
+              const displayLabel = snap.slot_labels?.[key] || label;
               const itemId = snap.equipment[key];
               const item = itemId ? module.items[itemId] : undefined;
               return (
@@ -1534,8 +1722,8 @@ function CharacterView({
                     item ? RARITY_BORDER[item.rarity] : "border-[#4E4637]/40"
                   }`}
                 >
-                  <div className="text-[11px] uppercase tracking-wider text-[#9B8F7E] font-bold">
-                    {label}
+                  <div className="text-[11px] uppercase tracking-wider text-[#9B8F7E] font-bold truncate">
+                    {displayLabel}
                   </div>
                   <div className="text-xs font-bold text-[#EAE1D7] truncate mt-0.5">
                     {item ? item.name : "Empty"}
@@ -1560,6 +1748,14 @@ function CharacterView({
                   </div>
                   {bonus > 0 && (
                     <div className="font-mono text-[10px] text-[#6EE7B7]">+{bonus} gear</div>
+                  )}
+                  {snap.character.unspent_stat_points > 0 && (
+                    <button
+                      onClick={() => onSpendStat(stat)}
+                      className="mt-1 px-2 py-0.5 rounded bg-[#F2C36B] text-[#412D00] font-mono text-[10px] font-bold"
+                    >
+                      +1
+                    </button>
                   )}
                 </div>
               );
@@ -1673,6 +1869,55 @@ function JournalView({ snap, module }: { snap: GameStateSnapshot; module: StoryM
           {snap.current_scene.chapter || "Active"}
         </span>
       </div>
+
+      <section className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
+          Previously On...
+        </h2>
+        <div className="rounded-lg bg-[#1F1B15] border border-[#4E4637]/70 p-3 text-xs font-serif leading-relaxed text-[#D2C5B2]">
+          {snap.story_summary || "Your story has just begun. A recap will appear automatically every 15 turns."}
+        </div>
+      </section>
+
+      {snap.reputation_tags.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
+            Reputation Echoes
+          </h2>
+          <div className="flex flex-wrap gap-1.5">
+            {snap.reputation_tags.map((tag) => (
+              <span
+                key={tag}
+                className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#2E2923] border border-[#F2C36B]/50 text-[#F2C36B]"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {snap.codex.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">
+            Codex & Clues ({snap.codex.length})
+          </h2>
+          {snap.codex.map((entry, idx) => (
+            <div
+              key={idx}
+              className="rounded-lg bg-[#1F1B15] border border-[#4E4637]/60 p-2.5 space-y-0.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#F2C36B] truncate">{entry.title}</span>
+                <span className="text-[10px] font-mono text-[#9B8F7E] shrink-0">
+                  {entry.category}
+                </span>
+              </div>
+              <p className="text-xs text-[#D2C5B2]">{entry.summary}</p>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="space-y-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-[#9B8F7E]">

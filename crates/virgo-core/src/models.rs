@@ -236,6 +236,27 @@ pub enum FlagType {
     String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CampaignMode {
+    #[default]
+    Combat,
+    Narrative,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodexEntry {
+    pub title: String,
+    #[serde(default = "default_codex_category")]
+    pub category: String,
+    #[serde(default)]
+    pub summary: String,
+}
+
+fn default_codex_category() -> String {
+    "Lore".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub id: String,
@@ -252,6 +273,14 @@ pub struct Manifest {
     pub accent_color: String,
     pub start_scene: String,
     #[serde(default)]
+    pub mode: CampaignMode,
+    #[serde(default = "default_hp_label")]
+    pub hp_label: String,
+    #[serde(default = "default_currency_label")]
+    pub currency_label: String,
+    #[serde(default)]
+    pub slot_labels: BTreeMap<EquipmentSlot, String>,
+    #[serde(default)]
     pub inventory_mode: InventoryMode,
     #[serde(default = "default_capacity")]
     pub inventory_capacity: u32,
@@ -261,6 +290,14 @@ pub struct Manifest {
     pub target_turns: u32,
     #[serde(default)]
     pub synopsis: String,
+}
+
+fn default_hp_label() -> String {
+    "HP".to_string()
+}
+
+fn default_currency_label() -> String {
+    "g".to_string()
 }
 
 fn default_target_turns() -> u32 {
@@ -487,6 +524,16 @@ pub struct CharacterState {
     pub hp: i32,
     pub max_hp: i32,
     pub gold: i64,
+    #[serde(default = "default_level")]
+    pub level: u32,
+    #[serde(default)]
+    pub xp: u32,
+    #[serde(default)]
+    pub unspent_stat_points: u32,
+}
+
+fn default_level() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -635,6 +682,14 @@ pub struct GameStateSnapshot {
     pub module_id: String,
     pub module_title: String,
     pub accent_color: String,
+    #[serde(default)]
+    pub mode: CampaignMode,
+    #[serde(default = "default_hp_label")]
+    pub hp_label: String,
+    #[serde(default = "default_currency_label")]
+    pub currency_label: String,
+    #[serde(default)]
+    pub slot_labels: BTreeMap<EquipmentSlot, String>,
     pub character: CharacterState,
     pub effective_stats: StatBlock,
     pub equip_bonuses: BTreeMap<StatKind, i32>,
@@ -658,12 +713,42 @@ pub struct GameStateSnapshot {
     pub hero_points: u32,
     #[serde(default)]
     pub pinned_memories: Vec<String>,
+    #[serde(default)]
+    pub story_summary: String,
+    #[serde(default)]
+    pub reputation_tags: Vec<String>,
+    #[serde(default)]
+    pub codex: Vec<CodexEntry>,
+    #[serde(default)]
+    pub shop_open: bool,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default = "default_day_number")]
+    pub day_number: u32,
+    #[serde(default = "default_time_of_day")]
+    pub time_of_day: String,
+    #[serde(default = "default_next_level_xp")]
+    pub next_level_xp: u32,
+    #[serde(default)]
+    pub leveled_up_to: Option<u32>,
     pub active_combat: Option<CombatState>,
     pub last_dice_rolls: Vec<DiceRollResult>,
     pub recent_logs: Vec<TurnLogEntry>,
     pub hidden_flag_count: u32,
     pub visible_flags: Vec<VisibleFlagState>,
     pub offline_mode: bool,
+}
+
+fn default_day_number() -> u32 {
+    1
+}
+
+fn default_time_of_day() -> String {
+    "Morning".to_string()
+}
+
+fn default_next_level_xp() -> u32 {
+    100
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -783,4 +868,12 @@ pub struct AiGmResponse {
     pub proposed_effects: Vec<ProposedEffect>,
     #[serde(default)]
     pub next_scene_id: Option<String>,
+    #[serde(default)]
+    pub shop_open: bool,
+    #[serde(default)]
+    pub reputation_tag: Option<String>,
+    #[serde(default)]
+    pub codex_entry: Option<CodexEntry>,
+    #[serde(default)]
+    pub story_summary_update: Option<String>,
 }
