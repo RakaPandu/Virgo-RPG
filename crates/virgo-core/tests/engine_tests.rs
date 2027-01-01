@@ -208,3 +208,60 @@ fn module_progress_flowchart_jump_fork_and_kunci_induk_economy_work() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn ai_proposed_loot_and_effects_validate_correctly() {
+    use virgo_core::collect_validated_ai_effects;
+    use virgo_core::models::{EffectOp, ProposedEffect};
+
+    let tmp = std::env::temp_dir().join(format!("virgo_loot_{}", uuid::Uuid::new_v4().simple()));
+    let mut engine = VirgoEngine::new(&tmp).expect("engine init");
+    let kunci = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("starter-campaigns")
+        .join("kunci-induk");
+    let import = engine.import_dir(&kunci).expect("import kunci-induk");
+    let module = engine.get_module(&import.module_id).expect("get module");
+
+    let proposed = vec![
+        ProposedEffect {
+            kind: "add_item".to_string(),
+            id: "blazer_kasual".to_string(),
+            value: serde_json::json!(1),
+        },
+        ProposedEffect {
+            kind: "add_item".to_string(),
+            id: "boba_brown_sugar".to_string(),
+            value: serde_json::json!(2),
+        },
+        ProposedEffect {
+            kind: "add_item".to_string(),
+            id: "nonexistent_item".to_string(),
+            value: serde_json::json!(1),
+        },
+        ProposedEffect {
+            kind: "add_gold".to_string(),
+            id: String::new(),
+            value: serde_json::json!(40),
+        },
+        ProposedEffect {
+            kind: "add_hp".to_string(),
+            id: String::new(),
+            value: serde_json::json!(-5),
+        },
+    ];
+
+    // On check pass: valid equip + consumable + gold + hp change all accepted; invalid rejected.
+    let pass_ops = collect_validated_ai_effects(&proposed, &module, 100, true);
+    assert_eq!(pass_ops.len(), 4);
+    assert!(pass_ops.iter().any(|o| matches!(o, EffectOp::AddItem { id, count: 1 } if id == "blazer_kasual")));
+    assert!(pass_ops.iter().any(|o| matches!(o, EffectOp::AddItem { id, count: 2 } if id == "boba_brown_sugar")));
+
+    // On check fail: rewards blocked, penalty HP loss still allowed.
+    let fail_ops = collect_validated_ai_effects(&proposed, &module, 100, false);
+    assert_eq!(fail_ops.len(), 1);
+    assert!(matches!(fail_ops[0], EffectOp::AddHp { amount: -5 }));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

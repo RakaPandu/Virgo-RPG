@@ -501,6 +501,24 @@ impl VirgoEngine {
             .run_turn(&config, &sys_prompt, &recent_logs, &action_prompt)
             .await?;
 
+        let check_passed = dice_rolls
+            .first()
+            .map(|r| r.success.unwrap_or(false) || r.partial_success)
+            .unwrap_or(true);
+        let validated_ops = collect_validated_ai_effects(
+            &ai_resp.proposed_effects,
+            &module,
+            save.character.gold,
+            check_passed,
+        );
+        notes.extend(apply_effects(
+            &validated_ops,
+            &mut save.character,
+            &mut save.inventory,
+            &mut save.flags,
+            &module,
+        ));
+
         if !ai_resp.choices.is_empty() {
             save.dynamic_choices = ai_resp.choices;
         }
@@ -745,54 +763,12 @@ impl VirgoEngine {
         }
 
         // Deterministic Rust referee validation of AI-proposed effects.
-        let mut validated_ops = Vec::new();
-        if check_passed {
-            for eff in &ai_resp.proposed_effects {
-                match eff.kind.as_str() {
-                    "set_flag" if module.flags.contains_key(&eff.id) => {
-                        let val_str = match &eff.value {
-                            serde_json::Value::Bool(b) => b.to_string(),
-                            serde_json::Value::Number(n) => n.to_string(),
-                            serde_json::Value::String(s) => s.clone(),
-                            _ => continue,
-                        };
-                        validated_ops.push(EffectOp::SetFlag {
-                            id: eff.id.clone(),
-                            value: val_str,
-                        });
-                    }
-                    "add_gold" => {
-                        if let Some(amt) = eff.value.as_i64() {
-                            if save.character.gold + amt >= 0 {
-                                validated_ops.push(EffectOp::AddGold { amount: amt });
-                            }
-                        }
-                    }
-                    "add_hp" => {
-                        if let Some(amt) = eff.value.as_i64() {
-                            validated_ops.push(EffectOp::AddHp {
-                                amount: amt.clamp(-20, 20) as i32,
-                            });
-                        }
-                    }
-                    "add_item" if module.items.contains_key(&eff.id) => {
-                        let count = eff.value.as_u64().unwrap_or(1).min(5) as u32;
-                        validated_ops.push(EffectOp::AddItem {
-                            id: eff.id.clone(),
-                            count,
-                        });
-                    }
-                    "remove_item" if module.items.contains_key(&eff.id) => {
-                        let count = eff.value.as_u64().unwrap_or(1).min(5) as u32;
-                        validated_ops.push(EffectOp::RemoveItem {
-                            id: eff.id.clone(),
-                            count,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-        }
+        let validated_ops = collect_validated_ai_effects(
+            &ai_resp.proposed_effects,
+            &module,
+            save.character.gold,
+            check_passed,
+        );
 
         let mut notes = apply_effects(
             &validated_ops,
@@ -1212,6 +1188,20 @@ impl VirgoEngine {
             .ai_client
             .run_turn(&config, &sys_prompt, &recent_logs, &action_prompt)
             .await?;
+
+        let validated_ops = collect_validated_ai_effects(
+            &ai_resp.proposed_effects,
+            &module,
+            save.character.gold,
+            passed,
+        );
+        notes.extend(apply_effects(
+            &validated_ops,
+            &mut save.character,
+            &mut save.inventory,
+            &mut save.flags,
+            &module,
+        ));
 
         if !ai_resp.choices.is_empty() {
             save.dynamic_choices = ai_resp.choices;
@@ -1849,6 +1839,66 @@ fn last_roll_failed(logs: &[TurnLogEntry]) -> RollMode {
         Some(r) if r.success == Some(false) && !r.partial_success => RollMode::Advantage,
         _ => RollMode::Normal,
     }
+}
+
+/// Validates AI-proposed state mutations deterministically before Rust applies them.
+/// Reward effects (`add_item`, positive `add_gold`, positive `add_hp`, `set_flag`) require
+/// `check_passed == true`; penalties (`add_hp < 0`, `add_gold < 0`) are always allowed.
+pub fn collect_validated_ai_effects(
+    proposed: &[crate::models::ProposedEffect],
+    module: &StoryModule,
+    current_gold: i64,
+    check_passed: bool,
+) -> Vec<EffectOp> {
+    let mut validated_ops = Vec::new();
+    for eff in proposed {
+        match eff.kind.as_str() {
+            "set_flag" if check_passed && module.flags.contains_key(&eff.id) => {
+                let val_str = match &eff.value {
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(s) => s.clone(),
+                    _ => continue,
+                };
+                validated_ops.push(EffectOp::SetFlag {
+                    id: eff.id.clone(),
+                    value: val_str,
+                });
+            }
+            "add_gold" => {
+                if let Some(amt) = eff.value.as_i64() {
+                    if (check_passed || amt < 0) && current_gold + amt >= 0 {
+                        validated_ops.push(EffectOp::AddGold { amount: amt });
+                    }
+                }
+            }
+            "add_hp" => {
+                if let Some(amt) = eff.value.as_i64() {
+                    if check_passed || amt < 0 {
+                        validated_ops.push(EffectOp::AddHp {
+                            amount: amt.clamp(-20, 20) as i32,
+                        });
+                    }
+                }
+            }
+            "add_item" if check_passed && module.items.contains_key(&eff.id) => {
+                let count = eff.value.as_u64().unwrap_or(1).min(5) as u32;
+                validated_ops.push(EffectOp::AddItem {
+                    id: eff.id.clone(),
+                    count,
+                });
+            }
+            "remove_item" if module.items.contains_key(&eff.id) => {
+                let count = eff.value.as_u64().unwrap_or(1).min(5) as u32;
+                validated_ops.push(EffectOp::RemoveItem {
+                    id: eff.id.clone(),
+                    count,
+                });
+            }
+            _ => {}
+        }
+    }
+    validated_ops
 }
 
 fn format_check_summary(stat: &str, roll: &DiceRollResult, dc: i32) -> String {

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
+  Backpack,
   BookOpen,
   Check,
   Coins,
@@ -388,6 +389,23 @@ export default function App() {
               }
             }}
             onOpenShop={() => setShowShop(true)}
+            onUseItem={async (itemId) => {
+              try {
+                applySnapshot(await api.useItem(snap.save_id, itemId), true);
+                notify("Used item.");
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
+            onEquipItem={async (itemId) => {
+              try {
+                applySnapshot(await api.equipItem(snap.save_id, itemId));
+                fx.success();
+                notify("Equipped item.");
+              } catch (e) {
+                notify(String(e));
+              }
+            }}
             onCombatAction={async (action, itemId) => {
               setBusy(true);
               try {
@@ -1203,6 +1221,8 @@ function PlayView({
   onTogglePin,
   onUndo,
   onOpenShop,
+  onUseItem,
+  onEquipItem,
   onCombatAction,
 }: {
   snap: GameStateSnapshot;
@@ -1220,9 +1240,12 @@ function PlayView({
   onTogglePin: (text: string) => void;
   onUndo: () => void;
   onOpenShop: () => void;
+  onUseItem: (itemId: string) => void;
+  onEquipItem: (itemId: string) => void;
   onCombatAction: (action: "attack" | "flee" | "use_item", itemId?: string) => void;
 }) {
   const [freeText, setFreeText] = useState("");
+  const [showBag, setShowBag] = useState(false);
   const [npcPortraits, setNpcPortraits] = useState<Record<string, string>>({});
   const hpPct = Math.max(0, Math.min(100, (snap.character.hp / Math.max(1, snap.character.max_hp)) * 100));
 
@@ -1303,6 +1326,18 @@ function PlayView({
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           )}
+          <button
+            onClick={() => setShowBag(true)}
+            className="shrink-0 relative p-1.5 rounded-lg bg-[#231F19] border border-[#4E4637] text-[#DCC399]"
+            title="Quick Bag (Use / Equip / Give in Story)"
+          >
+            <Backpack className="w-3.5 h-3.5" />
+            {snap.inventory.length > 0 && (
+              <span className="absolute -top-1 -right-1 text-[8px] font-mono font-bold px-1 rounded-full bg-[#F2C36B] text-[#412D00]">
+                {snap.inventory.length}
+              </span>
+            )}
+          </button>
           <button
             onClick={onOpenShop}
             className={`shrink-0 p-1.5 rounded-lg border ${
@@ -1425,64 +1460,121 @@ function PlayView({
                   : ""}
               </div>
             ))}
-            <div className="relative group">
-              <p className="font-serif text-[15px] leading-[1.78] text-[#EAE1D7] whitespace-pre-line">
-                {log.narration}
-              </p>
-              <button
-                onClick={() => onTogglePin(log.narration)}
-                className={`mt-1 inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border ${
-                  snap.pinned_memories.some((p) => log.narration.startsWith(p.slice(0, 40)))
-                    ? "bg-[#F2C36B]/20 border-[#F2C36B]/60 text-[#F2C36B]"
-                    : "bg-[#110E08] border-[#4E4637]/60 text-[#9B8F7E]"
-                }`}
-              >
-                <Pin className="w-2.5 h-2.5" />
-                {snap.pinned_memories.some((p) => log.narration.startsWith(p.slice(0, 40)))
-                  ? "Pinned"
-                  : "Pin Memory"}
-              </button>
-            </div>
-            {log.npc_dialogue.map((d, i) => {
-              const avatar = findNpcPortrait(d.speaker, d.emotion);
-              return (
-                <div
-                  key={i}
-                  className="rounded-lg bg-[#231F19] border-l-2 border-[#F2C36B] px-3 py-2.5 flex items-start gap-2.5"
-                >
-                  {avatar.url ? (
-                    <img
-                      src={avatar.url}
-                      alt={d.speaker}
-                      className="w-11 h-11 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
-                    />
-                  ) : (
-                    <div
-                      className={`w-11 h-11 rounded-full bg-[#110E08] border flex items-center justify-center font-mono text-[10px] font-bold shrink-0 ${
-                        avatar.stockTag === "GRD" ||
-                        avatar.stockTag === "NBL" ||
-                        avatar.stockTag === "NPC"
-                          ? "border-[#9B8F7E]/50 text-[#9B8F7E]"
-                          : "border-[#F2C36B]/50 text-[#F2C36B]"
-                      }`}
-                    >
-                      {avatar.stockTag}
+            {(() => {
+              const renderBubble = (d: (typeof log.npc_dialogue)[number], key: string) => {
+                const avatar = findNpcPortrait(d.speaker, d.emotion);
+                return (
+                  <div
+                    key={key}
+                    className="rounded-xl bg-[#231F19] border border-[#F2C36B]/35 border-l-2 border-l-[#F2C36B] px-3 py-2.5 flex items-start gap-2.5 shadow-sm"
+                  >
+                    {avatar.url ? (
+                      <img
+                        src={avatar.url}
+                        alt={d.speaker}
+                        className="w-10 h-10 rounded-full object-cover border border-[#F2C36B]/70 shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className={`w-10 h-10 rounded-full bg-[#110E08] border flex items-center justify-center font-mono text-[10px] font-bold shrink-0 ${
+                          avatar.stockTag === "GRD" ||
+                          avatar.stockTag === "NBL" ||
+                          avatar.stockTag === "NPC"
+                            ? "border-[#9B8F7E]/50 text-[#9B8F7E]"
+                            : "border-[#F2C36B]/50 text-[#F2C36B]"
+                        }`}
+                      >
+                        {avatar.stockTag}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</span>
+                        {d.emotion && d.emotion !== "neutral" && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399] capitalize">
+                            {d.emotion}
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-serif text-[14.5px] leading-snug text-[#EAE1D7]">
+                        "{d.line}"
+                      </div>
                     </div>
-                  )}
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-serif text-xs font-bold text-[#F2C36B]">{d.speaker}</span>
-                      {d.emotion && d.emotion !== "neutral" && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399] capitalize">
-                          {d.emotion}
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-serif text-sm italic text-[#EAE1D7]">"{d.line}"</div>
                   </div>
+                );
+              };
+
+              const hasMarkers = /\[\[DLG:\d+\]\]/.test(log.narration);
+              const blocks: React.ReactNode[] = [];
+              if (hasMarkers) {
+                const used = new Set<number>();
+                const parts = log.narration.split(/(\[\[DLG:\d+\]\])/g);
+                parts.forEach((part, idx) => {
+                  const m = part.match(/^\[\[DLG:(\d+)\]\]$/);
+                  if (m) {
+                    const di = Number(m[1]);
+                    if (log.npc_dialogue[di]) {
+                      used.add(di);
+                      blocks.push(renderBubble(log.npc_dialogue[di], `dlg-${di}-${idx}`));
+                    }
+                  } else if (part.trim()) {
+                    blocks.push(
+                      <p
+                        key={`nar-${idx}`}
+                        className="font-serif text-[13.5px] leading-[1.68] italic text-[#D2C5B2] whitespace-pre-line"
+                      >
+                        {part.trim()}
+                      </p>,
+                    );
+                  }
+                });
+                log.npc_dialogue.forEach((d, di) => {
+                  if (!used.has(di)) {
+                    blocks.push(renderBubble(d, `dlg-tail-${di}`));
+                  }
+                });
+              } else {
+                // Fallback for legacy turns without inline markers: interleave paragraphs and dialogue.
+                const paras = log.narration.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+                const maxLen = Math.max(paras.length, log.npc_dialogue.length);
+                for (let i = 0; i < maxLen; i++) {
+                  if (paras[i]) {
+                    blocks.push(
+                      <p
+                        key={`p-${i}`}
+                        className="font-serif text-[13.5px] leading-[1.68] italic text-[#D2C5B2]"
+                      >
+                        {paras[i]}
+                      </p>,
+                    );
+                  }
+                  if (log.npc_dialogue[i]) {
+                    blocks.push(renderBubble(log.npc_dialogue[i], `d-${i}`));
+                  }
+                }
+              }
+
+              const cleanSnippet = log.narration.replace(/\[\[DLG:\d+\]\]/g, "").trim();
+              const isPinned = snap.pinned_memories.some((p) =>
+                cleanSnippet.startsWith(p.slice(0, 40)),
+              );
+              return (
+                <div className="space-y-2.5">
+                  {blocks}
+                  <button
+                    onClick={() => onTogglePin(cleanSnippet)}
+                    className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border ${
+                      isPinned
+                        ? "bg-[#F2C36B]/20 border-[#F2C36B]/60 text-[#F2C36B]"
+                        : "bg-[#110E08] border-[#4E4637]/60 text-[#9B8F7E]"
+                    }`}
+                  >
+                    <Pin className="w-2.5 h-2.5" />
+                    {isPinned ? "Pinned" : "Pin Memory"}
+                  </button>
                 </div>
               );
-            })}
+            })()}
           </div>
         ))}
       </div>
@@ -1646,6 +1738,96 @@ function PlayView({
           </div>
         )}
       </div>
+
+      {/* Quick Bag Drawer (Use / Equip / Give in Story) */}
+      {showBag && module && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center"
+          onClick={() => setShowBag(false)}
+        >
+          <div
+            className="w-full max-w-[430px] max-h-[70vh] rounded-t-2xl bg-[#1F1B15] border-t-2 border-[#F2C36B]/70 p-4 flex flex-col gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-base font-bold text-[#F2C36B] flex items-center gap-1.5">
+                <Backpack className="w-4 h-4" /> Quick Bag ({snap.inventory.length})
+              </h2>
+              <button onClick={() => setShowBag(false)} className="text-[#9B8F7E]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto space-y-2 pr-0.5">
+              {snap.inventory.length === 0 ? (
+                <p className="text-xs text-[#9B8F7E] text-center py-6">
+                  Inventory is empty. Explore or visit the Shop!
+                </p>
+              ) : (
+                snap.inventory.map((entry) => {
+                  const def = module.items[entry.item_id];
+                  if (!def) return null;
+                  const canEquip = !!def.slot;
+                  const isConsumable = def.category === "consumable";
+                  return (
+                    <div
+                      key={entry.item_id}
+                      className="rounded-xl bg-[#231F19] border border-[#4E4637]/70 p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-[#EAE1D7] truncate">
+                          {def.name} {entry.quantity > 1 ? `×${entry.quantity}` : ""}
+                        </div>
+                        <div className="text-[10px] text-[#9B8F7E] truncate">
+                          {def.category}
+                          {def.slot ? ` · ${snap.slot_labels?.[def.slot] || def.slot}` : ""}
+                        </div>
+                      </div>
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        {isConsumable && (
+                          <button
+                            disabled={busy}
+                            onClick={() => {
+                              onUseItem(entry.item_id);
+                              setShowBag(false);
+                            }}
+                            className="px-2 py-1 rounded bg-[#6EE7B7]/20 border border-[#6EE7B7]/60 text-[#6EE7B7] text-[10px] font-bold"
+                          >
+                            Use
+                          </button>
+                        )}
+                        {canEquip && (
+                          <button
+                            disabled={busy}
+                            onClick={() => {
+                              onEquipItem(entry.item_id);
+                              setShowBag(false);
+                            }}
+                            className="px-2 py-1 rounded bg-[#F2C36B]/20 border border-[#F2C36B]/60 text-[#F2C36B] text-[10px] font-bold"
+                          >
+                            Equip
+                          </button>
+                        )}
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            setShowBag(false);
+                            onFreeText(
+                              `I use or give my "${def.name}" (${def.id}) in this exact moment.`,
+                            );
+                          }}
+                          className="px-2 py-1 rounded bg-[#2E2923] border border-[#DCC399]/60 text-[#DCC399] text-[10px] font-bold"
+                        >
+                          In Story
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2313,62 +2495,342 @@ function EndingsFlowchartPanel({
           )}
         </div>
       ) : (
-        <div className="space-y-2 border-l-2 border-[#4E4637]/60 pl-3 ml-1">
-          {storyNodes.map((n) => {
-            const outgoing = data.edges.filter((e) => e.from_scene === n.id);
-            return (
-              <div
-                key={n.id}
-                className={`rounded-lg p-2.5 border space-y-1.5 relative ${
-                  n.visited
-                    ? "bg-[#231F19] border-[#F2C36B]/50"
-                    : "bg-[#1A1610] border-[#4E4637]/40 opacity-80"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className={`text-xs font-bold ${n.visited ? "text-[#EAE1D7]" : "text-[#9B8F7E]"}`}>
-                      {n.visited ? n.title : "??? (Unvisited Scene)"}
-                    </div>
-                    <div className="text-[10px] font-mono text-[#9B8F7E]">
-                      {n.chapter || n.id}
-                    </div>
-                  </div>
-                  {n.visited && n.has_snapshot && (
-                    <button
-                      onClick={() => onJumpBranch(n.id, n.title)}
-                      className="shrink-0 flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-[#F2C36B] text-[#412D00] font-bold"
-                    >
-                      <GitFork className="w-3 h-3" />
-                      Jump & Fork
-                    </button>
-                  )}
-                </div>
-                {n.visited && n.flags_touched.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {n.flags_touched.slice(0, 5).map((fid) => (
-                      <span
-                        key={fid}
-                        className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399]"
-                      >
-                        ⚑ {fid}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {n.visited && outgoing.length > 0 && (
-                  <div className="text-[10px] text-[#9B8F7E] space-y-0.5 pt-0.5 border-t border-[#4E4637]/30">
-                    {outgoing.slice(0, 3).map((e, i) => (
-                      <div key={i} className="truncate">
-                        → {e.to_scene}
-                        {e.condition ? ` [if ${e.condition}]` : ""}
+        <BranchFlowchartCanvas
+          moduleId={moduleId}
+          data={data}
+          onJumpBranch={onJumpBranch}
+        />
+      )}
+    </div>
+  );
+}
+
+function BranchFlowchartCanvas({
+  moduleId,
+  data,
+  onJumpBranch,
+}: {
+  moduleId: string;
+  data: FlowchartData;
+  onJumpBranch: (sceneId: string, sceneTitle: string) => void;
+}) {
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const chapters = Array.from(
+    new Set(data.nodes.map((n) => n.chapter || "Story")),
+  );
+  const [activeChapter, setActiveChapter] = useState<string>("ALL");
+
+  const visibleNodes =
+    activeChapter === "ALL"
+      ? data.nodes
+      : data.nodes.filter((n) => (n.chapter || "Story") === activeChapter);
+  const visibleIds = new Set(visibleNodes.map((n) => n.id));
+  const visibleEdges = data.edges.filter(
+    (e) => visibleIds.has(e.from_scene) && visibleIds.has(e.to_scene),
+  );
+
+  // Resolve thumbnails for visited scenes only (lazy & lightweight).
+  useEffect(() => {
+    let cancelled = false;
+    visibleNodes
+      .filter((n) => n.visited && !thumbs[n.id])
+      .slice(0, 24)
+      .forEach((n) => {
+        api
+          .resolveModuleAsset(moduleId, `scenes/${n.id}`)
+          .then((p) => {
+            if (!cancelled && p) {
+              setThumbs((prev) => ({ ...prev, [n.id]: convertFileSrc(p) }));
+            }
+          })
+          .catch(() => {});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [moduleId, activeChapter, data.nodes.length]);
+
+  // Deterministic BFS horizontal layout (columns = depth, rows = branch index).
+  const nodeMap = new Map(visibleNodes.map((n) => [n.id, n]));
+  const inDegree = new Map<string, number>();
+  visibleNodes.forEach((n) => inDegree.set(n.id, 0));
+  visibleEdges.forEach((e) => {
+    if (e.from_scene !== e.to_scene) {
+      inDegree.set(e.to_scene, (inDegree.get(e.to_scene) ?? 0) + 1);
+    }
+  });
+  const roots = visibleNodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
+  const depth = new Map<string, number>();
+  const queue: string[] = (roots.length > 0 ? roots : visibleNodes.slice(0, 1)).map((n) => n.id);
+  queue.forEach((id) => depth.set(id, 0));
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const d = depth.get(cur) ?? 0;
+    for (const e of visibleEdges) {
+      if (e.from_scene === cur && !depth.has(e.to_scene)) {
+        depth.set(e.to_scene, Math.min(d + 1, 14));
+        queue.push(e.to_scene);
+      }
+    }
+  }
+  visibleNodes.forEach((n) => {
+    if (!depth.has(n.id)) depth.set(n.id, 0);
+  });
+
+  const colGroups = new Map<number, typeof visibleNodes>();
+  visibleNodes.forEach((n) => {
+    const col = depth.get(n.id) ?? 0;
+    const arr = colGroups.get(col) ?? [];
+    arr.push(n);
+    colGroups.set(col, arr);
+  });
+
+  const COL_W = 158;
+  const ROW_H = 92;
+  const PAD_X = 28;
+  const PAD_Y = 44;
+  const CARD_W = 108;
+  const CARD_H = 62;
+  const maxCol = Math.max(0, ...Array.from(colGroups.keys()));
+  const maxRows = Math.max(
+    2,
+    ...Array.from(colGroups.values()).map((a) => a.length),
+  );
+  const canvasW = Math.max(360, PAD_X * 2 + (maxCol + 1) * COL_W);
+  const canvasH = Math.max(300, PAD_Y * 2 + maxRows * ROW_H + 56);
+
+  const pos = new Map<string, { x: number; y: number }>();
+  colGroups.forEach((arr, col) => {
+    const totalH = arr.length * ROW_H;
+    const startY = PAD_Y + (maxRows * ROW_H - totalH) / 2 + ROW_H / 2;
+    arr.forEach((n, idx) => {
+      pos.set(n.id, {
+        x: PAD_X + col * COL_W + CARD_W / 2,
+        y: startY + idx * ROW_H,
+      });
+    });
+  });
+
+  const selectedNode = selectedId ? nodeMap.get(selectedId) : null;
+  const pct = Math.min(100, data.progress.completion_percent);
+
+  return (
+    <div className="space-y-2.5">
+      {/* Chapter Filter Pills */}
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <button
+          onClick={() => setActiveChapter("ALL")}
+          className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+            activeChapter === "ALL"
+              ? "bg-[#F2C36B] border-[#F2C36B] text-[#412D00]"
+              : "bg-[#1F1B15] border-[#4E4637] text-[#DCC399]"
+          }`}
+        >
+          All
+        </button>
+        {chapters.map((ch) => (
+          <button
+            key={ch}
+            onClick={() => setActiveChapter(ch)}
+            className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border max-w-[140px] truncate ${
+              activeChapter === ch
+                ? "bg-[#F2C36B] border-[#F2C36B] text-[#412D00]"
+                : "bg-[#1F1B15] border-[#4E4637] text-[#DCC399]"
+            }`}
+          >
+            {ch}
+          </button>
+        ))}
+      </div>
+
+      {/* 2D Horizontal Branching Flowchart Canvas (inspired by visual novel node maps) */}
+      <div className="relative rounded-2xl border border-[#F2C36B]/40 overflow-hidden bg-gradient-to-br from-[#1B1712] via-[#231D15] to-[#120F0A]">
+        {/* Watermark Chapter Label */}
+        <div className="pointer-events-none absolute top-2.5 right-3.5 z-0 text-right opacity-20 select-none">
+          <div className="text-[10px] font-mono tracking-[0.2em] uppercase text-[#F2C36B]">
+            {activeChapter === "ALL" ? "CHRONICLE" : "CHAPTER"}
+          </div>
+          <div className="font-serif text-xl font-bold text-[#F2C36B] leading-none">
+            {activeChapter === "ALL" ? "MAP" : activeChapter.replace(/^Bab\s*/i, "")}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto relative z-10 pb-14">
+          <div className="relative" style={{ width: canvasW, height: canvasH }}>
+            {/* Orthogonal SVG Connectors */}
+            <svg
+              width={canvasW}
+              height={canvasH}
+              className="absolute inset-0 pointer-events-none"
+            >
+              {visibleEdges.map((e, idx) => {
+                const a = pos.get(e.from_scene);
+                const b = pos.get(e.to_scene);
+                if (!a || !b || e.from_scene === e.to_scene) return null;
+                const x1 = a.x + CARD_W / 2 - 4;
+                const y1 = a.y;
+                const x2 = b.x - CARD_W / 2 + 4;
+                const y2 = b.y;
+                const mx = x1 + (x2 - x1) * 0.45;
+                const fromVisited = !!nodeMap.get(e.from_scene)?.visited;
+                const toVisited = !!nodeMap.get(e.to_scene)?.visited;
+                const active = fromVisited && toVisited;
+                return (
+                  <g key={idx}>
+                    <path
+                      d={`M ${x1} ${y1} H ${mx} V ${y2} H ${x2}`}
+                      fill="none"
+                      stroke={active ? "#F2C36B" : "#9B8F7E"}
+                      strokeWidth={active ? 3 : 1.5}
+                      strokeOpacity={active ? 0.95 : 0.45}
+                      strokeDasharray={active ? undefined : "6 5"}
+                    />
+                    {/* Diamond decision junction on branches */}
+                    {Math.abs(y2 - y1) > 8 && (
+                      <polygon
+                        points={`${mx},${y2 - 6} ${mx + 6},${y2} ${mx},${y2 + 6} ${mx - 6},${y2}`}
+                        fill={active ? "#F2C36B" : "#1F1B15"}
+                        stroke={active ? "#412D00" : "#9B8F7E"}
+                        strokeWidth={1.5}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Scene Thumbnail Cards & Locked Padlock Badges */}
+            {visibleNodes.map((n) => {
+              const p = pos.get(n.id);
+              if (!p) return null;
+              const thumb = thumbs[n.id];
+              const isSelected = selectedId === n.id;
+              return (
+                <button
+                  key={n.id}
+                  onClick={() => setSelectedId(isSelected ? null : n.id)}
+                  style={{
+                    left: p.x - CARD_W / 2,
+                    top: p.y - CARD_H / 2,
+                    width: CARD_W,
+                    height: CARD_H,
+                  }}
+                  className={`absolute rounded-lg overflow-hidden transition flex flex-col items-center justify-center ${
+                    n.visited
+                      ? `border-2 ${isSelected ? "border-[#FFF3C4] scale-105" : "border-[#F2C36B]"} bg-[#2A241C] shadow-lg`
+                      : `border border-dashed ${isSelected ? "border-[#DCC399]" : "border-[#9B8F7E]/60"} bg-[#1A1610]/90`
+                  }`}
+                >
+                  {n.visited ? (
+                    <>
+                      {thumb && (
+                        <img
+                          src={thumb}
+                          alt={n.title}
+                          className="absolute inset-0 w-full h-full object-cover opacity-80"
+                        />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
+                      <div className="relative z-10 w-6 h-6 rounded-full bg-black/55 border border-[#F2C36B] flex items-center justify-center text-[#F2C36B] text-[9px] font-bold">
+                        {n.is_ending ? "★" : "▶"}
                       </div>
-                    ))}
-                  </div>
-                )}
+                      <span className="relative z-10 mt-0.5 px-1 text-[9px] font-bold text-[#FFF3C4] leading-tight line-clamp-1">
+                        {n.title}
+                      </span>
+                    </>
+                  ) : (
+                    <div className="flex flex-col items-center gap-0.5 text-[#9B8F7E]">
+                      <div className="w-7 h-7 rounded-md bg-[#2E2923] border border-[#4E4637] flex items-center justify-center">
+                        <Lock className="w-3.5 h-3.5 text-[#DCC399]" />
+                      </div>
+                      <span className="text-[8px] font-mono uppercase tracking-wider">
+                        {n.is_ending ? "Ending" : "Locked"}
+                      </span>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bottom Milestone Progress Bar (25% · 50% · 75% · 100%) */}
+        <div className="absolute bottom-2 left-2.5 right-2.5 z-20 rounded-xl bg-[#110E08]/92 border border-[#F2C36B]/40 px-3 py-2 backdrop-blur-sm">
+          <div className="flex items-center justify-between text-[10px] mb-1">
+            <span className="font-bold text-[#F2C36B]">Progress · {pct}%</span>
+            <span className="px-1.5 py-0.5 rounded bg-[#F2C36B] text-[#412D00] font-bold text-[9px]">
+              Current
+            </span>
+          </div>
+          <div className="relative h-1.5 rounded-full bg-[#2E2923] overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-[#C96F5A] to-[#F2C36B] transition-all"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <div className="flex justify-between text-[9px] font-mono text-[#9B8F7E] mt-1">
+            <span>25%</span>
+            <span>50%</span>
+            <span>75%</span>
+            <span>100%</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Selected Node Inspector & Jump/Fork Action */}
+      {selectedNode && (
+        <div className="rounded-xl bg-[#231F19] border border-[#F2C36B]/60 p-3 space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-serif font-bold text-[#F2C36B]">
+                {selectedNode.visited
+                  ? `${selectedNode.is_ending ? "★ " : ""}${selectedNode.title}`
+                  : "🔒 Locked Node"}
               </div>
-            );
-          })}
+              <div className="text-[10px] font-mono text-[#9B8F7E]">
+                {selectedNode.chapter || selectedNode.id}
+              </div>
+            </div>
+            <button
+              onClick={() => setSelectedId(null)}
+              className="text-[#9B8F7E] shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {selectedNode.visited ? (
+            <>
+              {selectedNode.flags_touched.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {selectedNode.flags_touched.map((fid) => (
+                    <span
+                      key={fid}
+                      className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#110E08] text-[#DCC399]"
+                    >
+                      ⚑ {fid}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {selectedNode.has_snapshot && (
+                <button
+                  onClick={() => onJumpBranch(selectedNode.id, selectedNode.title)}
+                  className="w-full py-2 rounded-lg bg-[#F2C36B] text-[#412D00] text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <GitFork className="w-3.5 h-3.5" />
+                  Jump & Fork Here
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-[#DCC399] italic">
+              {selectedNode.ending_hint ||
+                "Explore other choices or earlier branch points to unlock this scene."}
+            </p>
+          )}
         </div>
       )}
     </div>

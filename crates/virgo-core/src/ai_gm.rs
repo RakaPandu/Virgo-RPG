@@ -247,8 +247,11 @@ impl AiGmClient {
              ELASTIC SPINE STORYTELLING RULES:\n\
              - Full creative freedom on prose, sensory atmosphere, internal thoughts, NPC dialogue, tactical maneuvers, and organic sub-scenes.\n\
              - Stay anchored to the campaign's lore, NPC personalities, time of day, declared flags/items, and chapter direction.\n\
-             - Write immersive novel-style multi-beat narration (inspired by NovelAI): **3 to 5 rich paragraphs (300–500 words)** per turn.\n\
-             - Handle small routine transitions inside the narration instead of interrupting the player after every sentence; close cleanly at a genuine turning point.\n\
+             - Write **DIALOGUE-FIRST** interactive drama (60–70% spoken chat, 30–40% tight stage directions): include **4 to 8 expressive `npc_dialogue` lines** per turn with natural back-and-forth banter, reactions, pauses, and character voice.\n\
+             - Keep `narration` concise (short 1–2 sentence beats of action, atmosphere, and body language — NO walls of prose!).\n\
+             - **INLINE DIALOGUE PLACEMENT (MANDATORY):** Insert `[[DLG:0]]`, `[[DLG:1]]`, `[[DLG:2]]`, ... directly inside `narration` at the exact spot each `npc_dialogue[i]` line is spoken (zero-indexed matching `npc_dialogue` array order) so chat bubbles appear interleaved naturally with the scene instead of dumped at the bottom!\n\
+             - Handle small routine transitions inside the beats; close cleanly at a genuine turning point.\n\
+             - **PROACTIVE FREE LOOT (Equipment & Consumables):** Whenever the player helps someone, investigates a room, succeeds a check, or hits a meaningful story beat, generously reward **free equipment (weapon/armor/accessory/outfit)** or **consumables/gifts** from `Item catalog` via `proposed_effects: [{{\"type\":\"add_item\",\"id\":\"<valid_item_id>\",\"value\":1}}]` (and/or `add_gold`).\n\
              - ALWAYS generate 3 to 4 contextual `choices` matching what JUST happened in your narration (mix of narrative, stat checks with `check_stat`/`check_dc`, combat/skill moves, or item use).\n\
              - CALIBRATED DC SCALE for Lv.{}: Easy `8`, Normal `10`, Hard `12-13`, Heroic `14-15` (Hard bounds: `{min_dc}-{max_dc}`). Adjust slightly harder during Climax/Finale.\n\
              - If Rust reports a `PARTIAL SUCCESS`, narrate the player succeeding at their goal with a minor cost, complication, or playful friction (fail forward—never flatly block progress).\n\
